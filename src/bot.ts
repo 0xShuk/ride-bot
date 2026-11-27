@@ -18,12 +18,11 @@ import {
   SLOTS,
   SLOTS_FROM_USDC,
   STYLE,
-  TAKE_PROFIT,
   TRAIL_FROM,
   USDC_MINT,
   type Env,
 } from "./config";
-import { exitStep } from "./exit";
+import { exitStep, worthQuoting } from "./exit";
 import type { Candle, Market } from "./market";
 import { type BuildOk, type RideApi, isReset, isTransient } from "./ride";
 import { callSize, hourlyRange, shortlist, tier } from "./rules";
@@ -44,6 +43,9 @@ export class Bot {
   private belowLine = new Map<number, number>();
   /** Per call: its highest gain since Claude last chose to hold (falls back to the peak after a restart). */
   private heldHigh = new Map<number, number>();
+  /** Per call: when, and at what gain, Claude last chose to hold it while it was losing (in memory: after a
+   *  restart a losing call is simply reviewed again). */
+  private lossHeld = new Map<number, { at: number; pnl: number }>();
   /** Per coin: typical 1-minute swing (mean high-low range / close), refreshed every 5 minutes. */
   private swings = new Map<string, { swing: number; at: number }>();
 
@@ -310,9 +312,10 @@ export class Bot {
       }
     }
 
-    // Take profit on calls still inside their window: at +5% Claude decides close or hold;
-    // while holding, the floor and the trail close without asking (see exit.ts). The market price only
-    // tells when to look; the gain itself comes from a quote for selling the whole position.
+    // Calls still inside their window (see exit.ts): at the take-profit Claude decides close or hold, and
+    // while holding, the floor and the trail close without asking. Ride v2 calls can also close at a loss:
+    // the stop-loss and the profit lock close without asking, and Claude is asked when a call is losing.
+    // The market price only tells when to look; the gain itself comes from a quote for selling the whole position.
     const live = calls.filter((c) => c.status === "open" && c.executedAt !== null && now < c.executedAt + c.durationSecs);
     if (live.length) {
       const prices = await this.market.prices([...new Set(live.map((c) => c.mint))]).catch(() => new Map<string, number>());
@@ -320,7 +323,10 @@ export class Bot {
         const price = prices.get(c.mint);
         if (!price || !c.inputUsd || !c.outputAtoms || !this.kp || !c.proposalPk) continue;
         const marketPnl = (Number(c.outputAtoms) / 10 ** c.outputDecimals) * price / c.inputUsd - 1;
-        if (c.lastReviewAt === null && marketPnl < TAKE_PROFIT) continue;
+        if (!worthQuoting(marketPnl, c.peakPnlPct, c.lastReviewAt !== null)) {
+          this.belowLine.set(c.id, 0);
+          continue;
+        }
         const back = await this.market.sellQuote(c.mint, BigInt(c.outputAtoms), this.wallet.toBase58(), USDC_MINT).catch((e) => {
           console.log(`[monitor] sell quote ${c.symbol} failed: ${e instanceof Error ? e.message : e}`);
           return null;
@@ -333,7 +339,18 @@ export class Bot {
         const swing = peak >= TRAIL_FROM ? await this.swing(c.mint) : 0;
         const heldHigh = Math.max(this.heldHigh.get(c.id) ?? peak, pnl);
         this.heldHigh.set(c.id, heldHigh);
-        const next = exitStep(pnl, peak, c.lastReviewAt, now, swing, this.belowLine.get(c.id) ?? 0, heldHigh);
+        const lossHeld = this.lossHeld.get(c.id);
+        const next = exitStep({
+          pnl,
+          peak,
+          now,
+          swing,
+          below: this.belowLine.get(c.id) ?? 0,
+          lastReviewAt: c.lastReviewAt,
+          heldHigh,
+          lossHeldAt: lossHeld?.at ?? null,
+          lossHeldPnl: lossHeld?.pnl ?? null,
+        });
         this.belowLine.set(c.id, next.below);
         if (next.step === "none") continue;
         if (next.step === "close") {
@@ -342,24 +359,20 @@ export class Bot {
         }
         if (await this.closedElsewhere(c)) continue;
         const minutesLeft = (c.executedAt! + c.durationSecs - now) / 60;
+        if (next.kind === "loss") {
+          await this.reviewLoss(c, pnl, peak, minutesLeft, now);
+          continue;
+        }
         const verdict = await this.brain
           .reviewHold({
             symbol: c.symbol,
             pnl,
             peakPnl: peak,
             minutesLeft,
-            charts:
-              STYLE === "swing"
-                ? [
-                    { label: "15m", candles: await this.market.candles(c.mint, "15m", 32).catch(() => []) },
-                    { label: "1h", candles: await this.market.candles(c.mint, "1H", 48).catch(() => []) },
-                  ]
-                : [
-                    { label: "1m", candles: await this.market.candles(c.mint, "1m", 30).catch(() => []) },
-                    { label: "15m", candles: await this.market.candles(c.mint, "15m", 16).catch(() => []) },
-                  ],
+            charts: await this.reviewCharts(c.mint),
           })
           .catch((e) => ({ action: "close" as const, reason: `review failed (${e instanceof Error ? e.message : e}), locking the gain` }));
+        this.lossHeld.delete(c.id);
         if (verdict.action === "close") {
           await this.requestClose(c, pnl, verdict.reason);
         } else {
@@ -380,6 +393,33 @@ export class Bot {
       if (pnl === null) continue;
       await this.store.updateCall(c.id, { status: "resolved", realizedPnlUsd: pnl });
       await this.tg.send(`${c.symbol} settled: ${money(pnl)}${c.inputUsd ? ` (${((pnl / c.inputUsd) * 100).toFixed(1)}%)` : ""}`);
+    }
+  }
+
+  /** Candles Claude sees when reviewing an open call. */
+  private async reviewCharts(mint: string) {
+    return STYLE === "swing"
+      ? [
+          { label: "15m", candles: await this.market.candles(mint, "15m", 32).catch(() => []) },
+          { label: "1h", candles: await this.market.candles(mint, "1H", 48).catch(() => []) },
+        ]
+      : [
+          { label: "1m", candles: await this.market.candles(mint, "1m", 30).catch(() => []) },
+          { label: "15m", candles: await this.market.candles(mint, "15m", 16).catch(() => []) },
+        ];
+  }
+
+  /** A losing call: Claude closes it if the setup has broken, else it holds (the stop-loss still guards it).
+   *  A failed review holds: the hard stop is the backstop, and a dip alone is not a reason to sell. */
+  private async reviewLoss(c: CallRow, pnl: number, peak: number, minutesLeft: number, now: number): Promise<void> {
+    const verdict = await this.brain
+      .reviewLoss({ symbol: c.symbol, pnl, peakPnl: peak, minutesLeft, charts: await this.reviewCharts(c.mint) })
+      .catch((e) => ({ action: "hold" as const, reason: `review failed (${e instanceof Error ? e.message : e}), leaving it to the stop-loss` }));
+    if (verdict.action === "close") {
+      await this.requestClose(c, pnl, verdict.reason);
+    } else {
+      this.lossHeld.set(c.id, { at: now, pnl });
+      await this.tg.send(`Holding ${c.symbol} at ${(pnl * 100).toFixed(1)}% (${Math.round(minutesLeft)}m left): ${verdict.reason}`);
     }
   }
 
@@ -411,7 +451,12 @@ export class Bot {
     const r = await this.ride.closeCall(this.kp!, c.proposalPk!);
     if (r.ok) {
       await this.store.updateCall(c.id, { status: "close_requested" });
-      await this.tg.send(`Early close requested on ${c.symbol}: up ${(pnl * 100).toFixed(1)}%. ${why}`);
+      this.lossHeld.delete(c.id);
+      this.belowLine.delete(c.id);
+      await this.tg.send(`Early close requested on ${c.symbol}: ${pnl >= 0 ? "up" : "down"} ${(Math.abs(pnl) * 100).toFixed(1)}%. ${why}`);
+    } else if (r.code === "close_restricted") {
+      // Ride v2: no close in the first minute (or the fund's restricted window). The next check asks again.
+      console.log(`[monitor] close-call ${c.symbol}: too soon after opening, retrying next check`);
     } else if (r.code === "not_closable") {
       // Usually already closed early from the website: nothing left to watch either way.
       await this.store.updateCall(c.id, { status: "close_requested" });

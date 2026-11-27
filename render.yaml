@@ -18,9 +18,9 @@ services:
         value: "false"
       # One worker runs every fund in FUNDS (scripts/start-all.mjs); <FUND>_* overrides the shared values.
       - key: FUNDS
-        value: fomcvault,ridor
+        value: ridor # fomcvault retired by ride-api 2026-11-25
       - key: RIDOR_WINDOWS_MINUTES
-        value: "1440,2880"
+        value: "1440"
       - key: RIDOR_DRY_RUN
         value: "true"
       - key: WINDOWS_MINUTES

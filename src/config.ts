@@ -18,6 +18,15 @@ type Profile = {
   maxCallsPerDay: number | null;
   takeProfit: number;
   holdReviewEverySecs: number;
+  /** Ride v2 lets a call close at a loss. Close once the gain is at or under minus this (sell quote,
+   *  CONFIRM_CHECKS in a row); null = never close at a loss. */
+  stopLoss: number | null;
+  /** Ask Claude whether the setup has broken once the gain falls to minus this; null = never. */
+  lossReview: number | null;
+  /** Once the peak gain reaches profitLockFrom, close if the gain falls back to profitLock, even before
+   *  the take-profit review; null = off. */
+  profitLockFrom: number | null;
+  profitLock: number;
   lockFloor: number;
   trailFrom: number;
   /** While holding, ask Claude again at once when the gain falls this far below its high since Claude
@@ -46,11 +55,16 @@ const PROFILES: Record<string, Profile> = {
     sizeShare: 0.25 * 0.97, // the fund's cap is 25%
     // Owner 2026-11-12: 10 calls a day is 2-3 open at once, so each takes the fund's 25% cap.
     slots: null,
-    // Owner 2026-11-12: after a run of losses, fewer and better calls of at least $150.
-    minCallUsdc: 150,
+    // Owner 2026-11-12: after a run of losses, fewer and better calls; owner 2026-11-14: at least $100.
+    minCallUsdc: 100,
     maxCallsPerDay: 10,
     takeProfit: 0.05,
     holdReviewEverySecs: 5 * 60,
+    // Retired by ride-api 2026-11-25 (no new calls); its exits stay as they were.
+    stopLoss: null,
+    lossReview: null,
+    profitLockFrom: null,
+    profitLock: 0,
     // The chain lets an early close through only if the sale returns 4% more than the cost
     // (minEarlyProfitBps 400); the 0.4 points cover the price moving and the sale filling worse
     // than quoted while the close is cranked.
@@ -79,11 +93,21 @@ const PROFILES: Record<string, Profile> = {
     style: "swing",
     sizeShare: 0.2 * 0.97, // the fund's cap is 20%
     slots: null,
-    minCallUsdc: 5,
-    // Owner 2026-11-08: bonds for about 11 rides, so only the best 4-5 setups a day.
-    maxCallsPerDay: 5,
+    // Owner 2026-11-27: at least $100 a call (a treasury of about $516). The caller's loss stops at the bond
+    // (~$7.70) while 40% of a win grows with size, so tiny calls can't pay for the bonds they risk.
+    minCallUsdc: 100,
+    // Owner 2026-11-27: 8 a day (was 5), under the fund's 16.
+    maxCallsPerDay: 8,
     takeProfit: 0.2,
     holdReviewEverySecs: 15 * 60,
+    // Owner 2026-11-27, from replaying the 29 Ridor calls on 5-minute candles: a -6% stop would have cut
+    // 3 of the 8 runners that reached +20% (DOPE, Leonida and LMAO! dipped 8-15% first); -15% kept all 8
+    // and still cut the -17% to -25% losers. Past ~-9% the caller has lost the whole bond anyway.
+    stopLoss: 0.15,
+    lossReview: 0.08,
+    // A call that peaked at +10% shouldn't settle as a loss.
+    profitLockFrom: 0.1,
+    profitLock: 0.03,
     lockFloor: 0.12,
     // Owner 2026-11-10: WEALTH peaked at 20.2% and closed at 10.5% with Claude asked only every 15 minutes.
     trailFrom: 0.25,
@@ -112,7 +136,7 @@ export const PROGRAMS = {
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /** Windows the code supports, in minutes. Which ones the bot may pick is set by WINDOWS_MINUTES
- *  (the fund must accept them: fomcvault allows up to 6h, ridor up to 2 days). */
+ *  (the fund must accept them: fomcvault allowed up to 6h, ridor allows up to 3 days). */
 export const SUPPORTED_WINDOWS_MIN = [60, 240, 360, 1440, 2880] as const;
 export type WindowMin = (typeof SUPPORTED_WINDOWS_MIN)[number];
 
@@ -126,10 +150,17 @@ export const SLOTS_FROM_USDC = 1200;
  *  market price: the chain checks what the sale returns. */
 /** Once the position would sell for this much more than it cost, Claude decides: close now or keep holding. */
 export const TAKE_PROFIT = P.takeProfit;
+export const STOP_LOSS = P.stopLoss;
+export const LOSS_REVIEW = P.lossReview;
+/** After Claude holds a losing call, ask again this often while it stays under -LOSS_REVIEW (or at once
+ *  if it falls another PULLBACK_REVIEW). */
+export const LOSS_REVIEW_EVERY_SECS = 60 * 60;
+export const PROFIT_LOCK_FROM = P.profitLockFrom;
+export const PROFIT_LOCK = P.profitLock;
 /** While holding past TAKE_PROFIT, ask Claude again this often. */
 export const HOLD_REVIEW_EVERY_SECS = P.holdReviewEverySecs;
-/** While holding, close if the gain falls to this; below 4% (minEarlyProfitBps 400) the call can only
- *  ride to the end of its window. */
+/** While holding past TAKE_PROFIT, close if the gain falls to this. (v1 bets, e.g. fomcvault's, can't
+ *  close early under +4%, minEarlyProfitBps 400; Ride v2 bets can close at any gain or loss.) */
 export const LOCK_FLOOR = P.lockFloor;
 /** Trailing starts once the peak gain reaches this; below it only the floor closes a held call. */
 export const TRAIL_FROM = P.trailFrom;

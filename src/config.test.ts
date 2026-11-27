@@ -21,7 +21,9 @@ describe("fund profiles", () => {
     expect(c.FUND.key).toBe("ridor");
     expect(c.FUND.bondAtoms).toBe(2_500_000n * 1_000_000n);
     expect(c.STYLE).toBe("swing");
-    expect(c.MAX_CALLS_PER_DAY).toBe(5);
+    expect(c.MAX_CALLS_PER_DAY).toBe(8);
+    expect(c.MIN_CALL_USDC).toBe(100);
+    expect(c.STOP_LOSS).toBe(0.15);
     expect(c.SKIP_MINTS.has("12nord6GuoXXzjuCanmu6RGDgd4LatVbzPBQep5rride")).toBe(true);
     expect(c.parseWindows("1440,2880")).toEqual([1440, 2880]);
     vi.unstubAllEnvs();

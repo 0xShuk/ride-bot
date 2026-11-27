@@ -5,8 +5,13 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import {
   HOLD_REVIEW_EVERY_SECS,
+  LOSS_REVIEW_EVERY_SECS,
   LOCK_FLOOR,
+  LOSS_REVIEW,
   MAX_CALLS_PER_DAY,
+  PROFIT_LOCK,
+  PROFIT_LOCK_FROM,
+  STOP_LOSS,
   PULLBACK_REVIEW,
   MODEL,
   STYLE,
@@ -47,14 +52,14 @@ function system(windows: WindowMin[]): string {
 function swingSystem(windows: WindowMin[]): string {
   return `You run a small, high-risk autonomous trading experiment on Solana.
 Each call buys one token with USDC, holds it for a fixed window (${windows.map(hours).join(" or ")}), then sells it back to USDC.
-Profit is only what comes back minus what went in; there is no stop-loss.
+Profit is only what comes back minus what went in. ${exitRules()}
 The goal is big moves: pick the candidate most likely to rise ${TAKE_PROFIT * 100}% or more within the window. A loss is acceptable when the upside was large.
 The vault wants its ${MAX_CALLS_PER_DAY ?? "few"} calls a day used: call the best candidate most rounds. Pass only when every candidate is clearly broken: collapsing on every timeframe with no buyers, a likely rug, or a vertical spike sitting at its top on fading volume.
 If a call is up ${TAKE_PROFIT * 100}% before the window ends, you are asked whether to close it early or keep holding.
 You get a shortlist of liquid tokens with strong recent momentum, with hourly and 4-hour candles.
 Look for momentum with room to run: a breakout from a long base or range, a strong trend making higher highs and higher lows, or a clean reclaim after a deep pullback, with rising volume behind it.
 Avoid tokens that are already extended far above every recent range after a vertical move with fading volume, and tokens bleeding on every timeframe.
-Pick 2 days when the move needs time to develop, 1 day when it is already under way. Each candidate shows its round-trip swap cost.
+${windows.length > 1 ? "Pick the longer window only when the move clearly needs time to develop, the shorter one when it is already under way. " : ""}Each candidate shows its round-trip swap cost.
 ${MIX}`;
 }
 
@@ -67,6 +72,16 @@ Calls are limited to ${MAX_CALLS_PER_DAY ?? "a few"} a day and each is a large s
 Call only when the setup is clearly up: higher lows on the hourly chart, the 15-minute chart holding above its recent lows, and volume rising on up candles. Good setups: a breakout from a range with volume coming in, or a clean bounce off a level that held before. Pass on anything else: a coin making lower highs, one that just spiked and is fading from its top, one sitting at a high after a vertical move, or a coin whose only appeal is that it moves a lot. Passing is normal; a round with no clear setup should pass.
 Pick the shorter window unless the move clearly needs longer: a call that fails to move early tends to keep falling.
 ${MIX}`;
+}
+
+/** How a call can end before its window, as Claude is told when picking one. */
+function exitRules(): string {
+  if (STOP_LOSS === null) return "There is no stop-loss.";
+  const parts = [`A call is sold automatically if it falls ${STOP_LOSS * 100}%`];
+  if (LOSS_REVIEW !== null) parts.push(`and you are asked whether to cut it once it is down ${LOSS_REVIEW * 100}%`);
+  let out = `${parts.join(" ")}.`;
+  if (PROFIT_LOCK_FROM !== null) out += ` A call that has been up ${PROFIT_LOCK_FROM * 100}% is sold if it falls back to +${PROFIT_LOCK * 100}%.`;
+  return `${out} Volatile coins often dip 8-15% before a big run, so pick setups that can survive a dip.`;
 }
 
 const MIX = `You also see the calls already open. Calls that move together win or lose together, so spread the risk: never pick a coin likely to move with an open call (same narrative or sector, or another wrapper of the same asset), and balance sizes, adding a mid or small cap when the open calls are large caps and the other way round. Every call should be a real opportunity, not a filler.`;
@@ -114,8 +129,13 @@ const REVIEW_SYSTEM = `You manage one open call in a small autonomous trading ex
 Gains are what selling the whole position would return now, after swap costs. It is up at least ${TAKE_PROFIT * 100}%. Decide whether to close it now and lock the gain, or keep holding for a higher price.
 If you hold, you are asked again in ${HOLD_REVIEW_EVERY_SECS / 60} minutes, or at once if the gain falls ${PULLBACK_REVIEW * 100} points below where it is now (or below any higher point it reaches). Meanwhile the call is closed automatically if its gain stays at ${LOCK_FLOOR * 100}% or below for a minute.
 Once its peak reaches ${TRAIL_FROM * 100}%, it is also closed if the gain stays for a minute below ${TRAIL_KEEP * 100}% of the peak (or ${TRAIL_SWINGS} typical 1-minute swings under it, whichever is lower).
-An early close is only possible while the gain is above 4%; once it falls below, the call can only be sold at the end of its window, at whatever the price is then.
-${STYLE === "swing" ? "This is a high-risk vault chasing big moves: pullbacks of several points are normal, and a strong trend is worth holding for a much larger gain. " : "Small pullbacks after a move are normal. "}Hold when the trend is still up (higher lows, steady or rising volume, no sharp rejection from the high). Close when the move is stalling, reversing, or spiking on fading volume, or when little time is left.`;
+${STOP_LOSS === null ? "An early close is only possible while the gain is above 4%; once it falls below, the call can only be sold at the end of its window, at whatever the price is then.\n" : ""}${STYLE === "swing" ? "This is a high-risk vault chasing big moves: pullbacks of several points are normal, and a strong trend is worth holding for a much larger gain. " : "Small pullbacks after a move are normal. "}Hold when the trend is still up (higher lows, steady or rising volume, no sharp rejection from the high). Close when the move is stalling, reversing, or spiking on fading volume, or when little time is left.`;
+
+const LOSS_SYSTEM = `You manage one open call in a small, high-risk autonomous trading experiment on Solana: a token bought with USDC, sold back automatically when its window ends.
+Gains are what selling the whole position would return now, after swap costs. The call is down at least ${(LOSS_REVIEW ?? 0) * 100}%. Decide whether to close it now and take the loss, or keep holding for a recovery.
+The call is sold automatically if it falls to -${(STOP_LOSS ?? 0) * 100}%. If you hold, you are asked again in ${LOSS_REVIEW_EVERY_SECS / 60} minutes, or at once if it falls ${PULLBACK_REVIEW * 100} more points.
+A dip alone is not a reason to sell: in this vault's history, several of the biggest winners (+30% to +100%) first dipped 8-15% and recovered. Hold when the coin is pulling back inside an intact uptrend or range: higher lows on the hourly chart still holding, selling volume drying up, buyers stepping in at a level that held before.
+Close when the setup has broken: a breakdown below the range or the level the call was bought on, lower highs and lower lows on the hourly chart, heavy volume on the down candles, or a collapse with no buyers. Closing now keeps the loss smaller than riding it to the stop-loss or the end of the window.`;
 
 export class Brain {
   private client: Anthropic;
@@ -164,6 +184,17 @@ export class Brain {
 
   /** Past the take-profit: close now or keep holding. Throws on an API error; the caller closes then. */
   async reviewHold(r: HoldReview): Promise<{ action: "close" | "hold"; reason: string }> {
+    const v = await this.review(REVIEW_SYSTEM, `${r.symbol}: up ${(r.pnl * 100).toFixed(2)}% now, peak ${(r.peakPnl * 100).toFixed(2)}%, ${Math.round(r.minutesLeft)} minutes left in the window.`, r.charts);
+    return v ?? { action: "close", reason: "no usable answer, locking the gain" };
+  }
+
+  /** A losing call: cut it now or keep holding. Throws on an API error; the caller holds then. */
+  async reviewLoss(r: HoldReview): Promise<{ action: "close" | "hold"; reason: string }> {
+    const v = await this.review(LOSS_SYSTEM, `${r.symbol}: down ${(-r.pnl * 100).toFixed(2)}% now, peak ${(r.peakPnl * 100).toFixed(2)}%, ${Math.round(r.minutesLeft)} minutes left in the window.`, r.charts);
+    return v ?? { action: "hold", reason: "no usable answer, leaving it to the stop-loss" };
+  }
+
+  private async review(system: string, line: string, charts: Chart[]): Promise<{ action: "close" | "hold"; reason: string } | null> {
     const Verdict = z.object({
       action: z.enum(["close", "hold"]),
       reason: z.string().describe("One or two sentences on why."),
@@ -174,20 +205,10 @@ export class Brain {
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       output_config: { effort: "medium", format: zodOutputFormat(Verdict) },
-      system: REVIEW_SYSTEM,
-      messages: [
-        {
-          role: "user",
-          content: [
-            `Time: ${new Date().toISOString()}`,
-            `${r.symbol}: up ${(r.pnl * 100).toFixed(2)}% now, peak ${(r.peakPnl * 100).toFixed(2)}%, ${Math.round(r.minutesLeft)} minutes left in the window.`,
-            ...chartLines(r.charts, ""),
-          ].join("\n"),
-        },
-      ],
+      system,
+      messages: [{ role: "user", content: [`Time: ${new Date().toISOString()}`, line, ...chartLines(charts, "")].join("\n") }],
     });
     const v = res.parsed_output;
-    if (res.stop_reason === "refusal" || !v) return { action: "close", reason: "no usable answer, locking the gain" };
-    return v;
+    return res.stop_reason === "refusal" || !v ? null : v;
   }
 }

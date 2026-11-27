@@ -87,7 +87,8 @@ export class RideApi {
     };
   }
 
-  /** Queues an early close (the crank runs it only if the call is profitable on-chain). */
+  /** Queues an early close. v1 bets close only if profitable on-chain (+4%); Ride v2 bets at any gain or loss,
+   *  but not in the first minute (409 close_restricted, retried by the monitor). */
   async closeCall(kp: Keypair, proposalPk: string): Promise<{ ok: boolean; code?: string }> {
     const signedAt = Math.floor(Date.now() / 1000);
     const msg = new TextEncoder().encode(`ride.markets:close-call:${proposalPk}:${signedAt}`);
