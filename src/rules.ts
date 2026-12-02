@@ -83,6 +83,17 @@ export type Tier = "large" | "mid" | "small";
 export const tier = (t: ListToken): Tier =>
   t.liquidity >= LARGE_CAP_LIQUIDITY ? "large" : t.liquidity >= MID_CAP_LIQUIDITY ? "mid" : "small";
 
+/** USD volume per hour over the last 6 candles vs the candles before them (up to 18); null if too few. */
+export function volumeTrend(cs: Candle[]): number | null {
+  const last24 = cs.slice(-24);
+  if (last24.length < 12) return null;
+  const usdVol = (k: Candle) => k.v * k.c;
+  const recent = last24.slice(-6), before = last24.slice(0, -6);
+  const perHour = (ks: Candle[]) => ks.reduce((s, k) => s + usdVol(k), 0) / ks.length;
+  const base = perHour(before);
+  return base > 0 ? perHour(recent) / base : null;
+}
+
 /** Average hourly candle range (high - low over close): how far the coin typically moves in an hour. */
 export const hourlyRange = (cs: Candle[]) => (cs.length ? cs.reduce((s, k) => s + (k.h - k.l) / k.c, 0) / cs.length : 0);
 

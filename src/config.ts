@@ -93,28 +93,35 @@ const PROFILES: Record<string, Profile> = {
     style: "swing",
     sizeShare: 0.2 * 0.97, // the fund's cap is 20%
     slots: null,
-    // Owner 2026-11-27: at least $100 a call (a treasury of about $516). The caller's loss stops at the bond
+    // Owner 2026-11-27: at least $100 a call; owner 2026-12-02: $95 (a treasury of about $490). The caller's loss stops at the bond
     // (~$7.70) while 40% of a win grows with size, so tiny calls can't pay for the bonds they risk.
-    minCallUsdc: 100,
-    // Owner 2026-11-27: 8 a day (was 5), under the fund's 16.
-    maxCallsPerDay: 8,
+    minCallUsdc: 95,
+    // Owner 2026-12-02: 4 bonds left (10M RDR), so at most 2 a day: learn from the first before spending the rest.
+    // (2026-11-27 to -30 it was 8, and 8 calls went out in the first 28 hours.)
+    maxCallsPerDay: 2,
     takeProfit: 0.2,
     holdReviewEverySecs: 15 * 60,
     // Owner 2026-11-27, from replaying the 29 Ridor calls on 5-minute candles: a -6% stop would have cut
     // 3 of the 8 runners that reached +20% (DOPE, Leonida and LMAO! dipped 8-15% first); -15% kept all 8
     // and still cut the -17% to -25% losers. Past ~-9% the caller has lost the whole bond anyway.
     stopLoss: 0.15,
-    lossReview: 0.08,
-    // A call that peaked at +10% shouldn't settle as a loss.
-    profitLockFrom: 0.1,
-    profitLock: 0.03,
+    // 2026-12-02: no -8% review. On 8%+ hourly-range coins -8% is under one hourly candle; it cut JOB
+    // (2026-11-28) at -8.3% just before it ran to +30%.
+    lossReview: null,
+    // 2026-12-02 replay of the 18 calls on 8%+ hourly-range coins (5-minute closes, 3% costs): locking +3%
+    // after a +10% peak left 3 of 18 winners (-4.4% a call); +5% after +15% left 8 of 18 (+2.8% a call).
+    profitLockFrom: 0.15,
+    profitLock: 0.05,
     lockFloor: 0.12,
     // Owner 2026-11-10: WEALTH peaked at 20.2% and closed at 10.5% with Claude asked only every 15 minutes.
     trailFrom: 0.25,
     pullbackReview: 0.05,
     maxPump5mPct: 4,
     maxRoundTripCost: 0.03, // owner 2026-11-08: small next to the 20%+ moves it chases
-    minHourlyRange: 0.025,
+    // 2026-12-02, all 41 Ridor calls: coins with an 8%+ average hourly range at entry won 9 of 18 (+6.6% a
+    // call); under 8%, 3 of 23 (-8.1% a call), and 8 of the 12 calls of 2026-11-27..30 were under 8%
+    // (CATE, AVA, MPLX, VINE ~3%). Same lesson as fomcvault, where the payouts came from 8%+ coins.
+    minHourlyRange: 0.08,
     minLiquidityUsd: 50_000, // the fund allows $20K; calls are ~$120
     minVolume24hUsd: 250_000,
   },

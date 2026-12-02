@@ -164,8 +164,9 @@ async function moves(mint: string, t: number, end: number): Promise<{ range: num
   if (!key) return { range: null, best: null };
   const get = async (type: string, from: number, to: number) => {
     const url = `https://public-api.birdeye.so/defi/ohlcv?${new URLSearchParams({ address: mint, type, time_from: String(from), time_to: String(to) })}`;
-    const res = await fetch(url, { headers: { "X-API-KEY": key, "x-chain": "solana", accept: "application/json" } });
-    if (!res.ok) return [];
+    // A timeout on one coin shouldn't end the whole report: its move just shows as n/a.
+    const res = await fetch(url, { headers: { "X-API-KEY": key, "x-chain": "solana", accept: "application/json" }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    if (!res?.ok) return [];
     const j = (await res.json()) as { data?: { items?: { unixTime: number; h: number; l: number; c: number; o: number }[] } };
     return j.data?.items ?? [];
   };

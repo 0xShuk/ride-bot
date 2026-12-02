@@ -49,7 +49,7 @@ describe("fomcvault (default profile): exits as before", () => {
   });
 });
 
-describe("ridor: stop-loss, loss review, profit lock", async () => {
+describe("ridor: stop-loss and profit lock, no loss review", async () => {
   vi.resetModules();
   vi.stubEnv("FUND_KEY", "ridor");
   const { exitStep: rStep, worthQuoting } = await import("./exit");
@@ -64,18 +64,15 @@ describe("ridor: stop-loss, loss review, profit lock", async () => {
     expect(s({ pnl: -0.16, peak: 0.02, below: first.below })).toMatchObject({ step: "close", why: "hit the -15.0% stop-loss" });
   });
 
-  it("asks Claude at -8%, then every hour or after 5 more points down", () => {
-    expect(s({ pnl: -0.079 }).step).toBe("none");
-    expect(s({ pnl: -0.08 })).toMatchObject({ step: "review", kind: "loss" });
-    expect(s({ pnl: -0.1, lossHeldAt: T, lossHeldPnl: -0.08, now: T + 3599 }).step).toBe("none");
-    expect(s({ pnl: -0.1, lossHeldAt: T, lossHeldPnl: -0.08, now: T + 3600 })).toMatchObject({ step: "review", kind: "loss" });
-    expect(s({ pnl: -0.13, lossHeldAt: T, lossHeldPnl: -0.08, now: T + 60 })).toMatchObject({ step: "review", kind: "loss" });
+  it("rides out a dip down to the stop without asking Claude", () => {
+    expect(s({ pnl: -0.08 }).step).toBe("none");
+    expect(s({ pnl: -0.14 }).step).toBe("none");
   });
 
-  it("a call that peaked at +10% closes if it falls back to +3%", () => {
-    expect(s({ pnl: 0.03, peak: 0.099, below: 1 }).step).toBe("none");
-    expect(s({ pnl: 0.031, peak: 0.12, below: 1 })).toEqual({ step: "none", below: 0 });
-    expect(s({ pnl: 0.03, peak: 0.12, below: 1 })).toMatchObject({ step: "close", why: "gave back to 3.0% after a 12.0% peak" });
+  it("a call that peaked at +15% closes if it falls back to +5%; a +12% peak doesn't lock", () => {
+    expect(s({ pnl: 0.03, peak: 0.12, below: 1 }).step).toBe("none");
+    expect(s({ pnl: 0.051, peak: 0.16, below: 1 })).toEqual({ step: "none", below: 0 });
+    expect(s({ pnl: 0.05, peak: 0.16, below: 1 })).toMatchObject({ step: "close", why: "gave back to 5.0% after a 16.0% peak" });
   });
 
   it("asks Claude at +20% and, once held, uses the 12% floor", () => {
@@ -85,9 +82,10 @@ describe("ridor: stop-loss, loss review, profit lock", async () => {
 
   it("quotes the sell price only near a line", () => {
     expect(worthQuoting(0, null, false)).toBe(false);
-    expect(worthQuoting(-0.061, null, false)).toBe(true);
-    expect(worthQuoting(0.081, null, false)).toBe(true);
-    expect(worthQuoting(0.02, 0.11, false)).toBe(true);
+    expect(worthQuoting(-0.12, null, false)).toBe(false);
+    expect(worthQuoting(-0.131, null, false)).toBe(true);
+    expect(worthQuoting(0.131, null, false)).toBe(true);
+    expect(worthQuoting(0.02, 0.16, false)).toBe(true);
     expect(worthQuoting(0.02, null, true)).toBe(true);
   });
 });

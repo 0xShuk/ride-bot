@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FUND, USDC_MINT } from "./config";
 import type { ListToken } from "./market";
-import { callSize, eligible, hourlyRange, score, shortlist, swingScore } from "./rules";
+import { callSize, eligible, hourlyRange, score, shortlist, swingScore, volumeTrend } from "./rules";
 
 const tok = (mint: string, o: Partial<ListToken> = {}): ListToken => ({
   mint,
@@ -149,5 +149,15 @@ describe("callSize", () => {
 
   it("without slots, is the cap", () => {
     expect(callSize(1000, 3, null, 0.194)).toBe(194);
+  });
+});
+
+describe("volumeTrend", () => {
+  const k = (v: number) => ({ t: 0, o: 1, h: 1, l: 1, c: 1, v });
+  it("is hourly volume over the last 6 candles vs the 18 before", () => {
+    expect(volumeTrend([...Array(18).fill(k(100)), ...Array(6).fill(k(150))])).toBeCloseTo(1.5);
+  });
+  it("is null with too few candles", () => {
+    expect(volumeTrend(Array(10).fill(k(1)))).toBeNull();
   });
 });

@@ -28,6 +28,9 @@ export type CallRow = {
   realizedPnlUsd: number | null;
   error: string | null;
   createdAt: number; // unix ms
+  /** The bond receipt is settled for the bot: claimed (by the bot, the website or the crank), or nothing
+   *  is owed to it. Ride v2 doesn't return a bond by itself: the caller claims it (WithdrawPayoff). */
+  bondClaimed: boolean;
 };
 
 export interface Store {
@@ -43,6 +46,8 @@ export interface Store {
   lastDecisionAt(): Promise<number | null>;
   /** Calls created since `sinceMs` that didn't fail before opening. */
   callsSince(sinceMs: number): Promise<number>;
+  /** Finished calls (resolved, or failed after their proposal was made) since `sinceMs` whose bond isn't settled. */
+  unclaimedBonds(sinceMs: number): Promise<CallRow[]>;
 }
 
 export class MemoryStore implements Store {
@@ -70,6 +75,7 @@ export class MemoryStore implements Store {
       realizedPnlUsd: null,
       error: null,
       createdAt: Date.now(),
+      bondClaimed: false,
     };
     this.calls.push(row);
     return row;
@@ -86,7 +92,12 @@ export class MemoryStore implements Store {
   async callsSince(sinceMs: number) {
     return this.calls.filter((c) => c.createdAt >= sinceMs && !(c.status === "failed" && c.proposalPk === null)).length;
   }
+  async unclaimedBonds(sinceMs: number) {
+    return this.calls.filter((c) => finished(c) && !c.bondClaimed && c.createdAt >= sinceMs);
+  }
 }
+
+const finished = (c: CallRow) => c.proposalPk !== null && (c.status === "resolved" || c.status === "failed");
 
 const COLS: Record<keyof CallRow, string> = {
   id: "id",
@@ -108,6 +119,7 @@ const COLS: Record<keyof CallRow, string> = {
   realizedPnlUsd: "realized_pnl_usd",
   error: "error",
   createdAt: "created_at",
+  bondClaimed: "bond_claimed",
 };
 
 const fromRow = (r: Record<string, unknown>): CallRow => {
@@ -161,6 +173,7 @@ export class PgStore implements Store {
       );
       alter table ridebot.calls add column if not exists last_review_at bigint;
       alter table ridebot.calls add column if not exists fund text not null default 'fomcvault';
+      alter table ridebot.calls add column if not exists bond_claimed boolean not null default false;
       alter table ridebot.decisions add column if not exists fund text not null default 'fomcvault';`);
   }
 
@@ -202,6 +215,14 @@ export class PgStore implements Store {
 
   async resolvedSince(sinceMs: number) {
     const { rows } = await this.pool.query("select * from ridebot.calls where fund = $1 and status = 'resolved' and created_at >= $2", [this.fund, sinceMs]);
+    return rows.map(fromRow);
+  }
+
+  async unclaimedBonds(sinceMs: number) {
+    const { rows } = await this.pool.query(
+      "select * from ridebot.calls where fund = $1 and proposal_pk is not null and status in ('resolved', 'failed') and not bond_claimed and created_at >= $2 order by id",
+      [this.fund, sinceMs],
+    );
     return rows.map(fromRow);
   }
 

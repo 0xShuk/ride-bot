@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { Keypair, PublicKey } from "@solana/web3.js";
 import { type Candidate, type OpenCall, Brain } from "./brain";
+import { Bonds } from "./bond";
 import { type Chain } from "./chain";
 import {
   DECIDE_EVERY_MS,
@@ -25,13 +26,16 @@ import {
 import { exitStep, worthQuoting } from "./exit";
 import type { Candle, Market } from "./market";
 import { type BuildOk, type RideApi, isReset, isTransient } from "./ride";
-import { callSize, hourlyRange, shortlist, tier } from "./rules";
+import { callSize, hourlyRange, shortlist, tier, volumeTrend } from "./rules";
 import type { CallRow, Store } from "./store";
 import type { Telegram } from "./telegram";
 
 const MIN_SOL = 0.02;
 /** A call whose swap never ran is given up this long after its window would have ended. */
 const STALE_AFTER_SECS = 3 * 3600;
+/** Bonds are checked at most this often, for calls made in the last BOND_LOOKBACK_MS. */
+const BOND_CHECK_EVERY_MS = 5 * 60_000;
+const BOND_LOOKBACK_MS = 30 * 24 * 3600_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const mins = (secs: number) => (secs >= 3600 ? `${secs / 3600}h` : `${secs / 60}m`);
@@ -48,6 +52,8 @@ export class Bot {
   private lossHeld = new Map<number, { at: number; pnl: number }>();
   /** Per coin: typical 1-minute swing (mean high-low range / close), refreshed every 5 minutes. */
   private swings = new Map<string, { swing: number; at: number }>();
+  private lastBondCheckAt = 0;
+  private bonds: Bonds;
 
   constructor(
     private env: Env,
@@ -59,7 +65,9 @@ export class Bot {
     private ride: RideApi,
     private store: Store,
     private tg: Telegram,
-  ) {}
+  ) {
+    this.bonds = new Bonds(chain.connection);
+  }
 
   // ---- deciding ----
 
@@ -146,6 +154,7 @@ export class Bot {
         roundTripCost,
         tier: tier(token),
         hourlyRange: hourlyRange(hourly.slice(-24)),
+        volumeTrend: volumeTrend(hourly),
         charts:
           STYLE === "swing"
             ? [
@@ -291,6 +300,8 @@ export class Bot {
   // ---- monitoring ----
 
   async monitorRound(): Promise<void> {
+    // First, so bonds are claimed even with no call open (that's when they wait).
+    await this.claimBonds().catch((e) => console.error(`[bond] check failed: ${e instanceof Error ? e.message : e}`));
     const calls = (await this.store.activeCalls()).filter((c) => c.status === "open" || c.status === "close_requested");
     if (!calls.length) return;
     const now = Math.floor(Date.now() / 1000);
@@ -393,6 +404,37 @@ export class Bot {
       if (pnl === null) continue;
       await this.store.updateCall(c.id, { status: "resolved", realizedPnlUsd: pnl });
       await this.tg.send(`${c.symbol} settled: ${money(pnl)}${c.inputUsd ? ` (${((pnl / c.inputUsd) * 100).toFixed(1)}%)` : ""}`);
+    }
+  }
+
+  /** Claims the bot's share of each settled call's bond (Ride v2 doesn't return it by itself). */
+  private async claimBonds(): Promise<void> {
+    if (Date.now() - this.lastBondCheckAt < BOND_CHECK_EVERY_MS) return;
+    this.lastBondCheckAt = Date.now();
+    for (const c of await this.store.unclaimedBonds(Date.now() - BOND_LOOKBACK_MS)) {
+      const s = await this.bonds.check(c.proposalPk!).catch((e) => {
+        console.log(`[bond] ${c.symbol} check failed: ${e instanceof Error ? e.message : e}`);
+        return null;
+      });
+      if (!s || s.state === "wait") continue;
+      if (s.state === "settled") {
+        await this.store.updateCall(c.id, { bondClaimed: true });
+        console.log(`[bond] ${c.symbol}: nothing to claim (${s.why})`);
+        continue;
+      }
+      const amount = `${(Number(s.tokens) / 10 ** 6 / 1e6).toFixed(2)}M ${FUND.symbol}`;
+      if (this.env.dryRun || !this.kp) {
+        console.log(`[bond] ${c.symbol}: would claim ${amount}`);
+        continue;
+      }
+      try {
+        const sig = await this.bonds.claim(this.kp, c.proposalPk!, s.cancelled);
+        await this.store.updateCall(c.id, { bondClaimed: true });
+        await this.tg.send(`Claimed ${amount} of bond back from ${c.symbol}${s.cancelled ? " (call cancelled, full refund)" : ""}. https://solscan.io/tx/${sig}`);
+      } catch (e) {
+        // Left unclaimed: the next check tries again (or finds it claimed elsewhere).
+        console.error(`[bond] ${c.symbol} claim failed: ${e instanceof Error ? e.message : e}`);
+      }
     }
   }
 

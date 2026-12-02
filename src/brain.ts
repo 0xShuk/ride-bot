@@ -35,6 +35,8 @@ export type Candidate = {
   tier: Tier;
   /** Average hourly candle range over the last 24h (0.02 = 2%). */
   hourlyRange: number;
+  /** USD volume per hour over the last 6h vs the 18h before (1.5 = 50% more); null if unknown. */
+  volumeTrend: number | null;
 };
 /** One of the bot's calls still inside its window; pnl from the market price, null if unpriced. */
 export type OpenCall = { symbol: string; minutesLeft: number; pnl: number | null };
@@ -81,7 +83,9 @@ function exitRules(): string {
   if (LOSS_REVIEW !== null) parts.push(`and you are asked whether to cut it once it is down ${LOSS_REVIEW * 100}%`);
   let out = `${parts.join(" ")}.`;
   if (PROFIT_LOCK_FROM !== null) out += ` A call that has been up ${PROFIT_LOCK_FROM * 100}% is sold if it falls back to +${PROFIT_LOCK * 100}%.`;
-  return `${out} Volatile coins often dip 8-15% before a big run, so pick setups that can survive a dip.`;
+  // 2026-11-27..30 this said "so pick setups that can survive a dip", and Claude read it as "pick calm coins"
+  // (CATE, AVA: "a tight hourly range, so it can survive a dip"), the kind that lost.
+  return `${out} Every candidate moves a lot each hour: that volatility is what makes a 20% move possible, so don't favour the calmer ones. Expect dips of 8-15% on the way up; pick the coin whose trend and volume are strong enough to carry it through one.`;
 }
 
 const MIX = `You also see the calls already open. Calls that move together win or lose together, so spread the risk: never pick a coin likely to move with an open call (same narrative or sector, or another wrapper of the same asset), and balance sizes, adding a mid or small cap when the open calls are large caps and the other way round. Every call should be a real opportunity, not a filler.`;
@@ -100,9 +104,9 @@ const chartLines = (charts: Chart[], indent: string) =>
 
 export function describe(cands: Candidate[]): string {
   return cands
-    .map(({ token: t, charts, roundTripCost, tier, hourlyRange }, i) =>
+    .map(({ token: t, charts, roundTripCost, tier, hourlyRange, volumeTrend }, i) =>
       [
-        `${i + 1}. ${t.symbol} (${tier} cap) — price $${t.price.toPrecision(5)}, liquidity ${usd(t.liquidity)}, 24h volume ${usd(t.volume24h)}, round-trip cost ~${(roundTripCost * 100).toFixed(2)}%, average hourly range ${(hourlyRange * 100).toFixed(1)}%`,
+        `${i + 1}. ${t.symbol} (${tier} cap) — price $${t.price.toPrecision(5)}, liquidity ${usd(t.liquidity)}, 24h volume ${usd(t.volume24h)}, round-trip cost ~${(roundTripCost * 100).toFixed(2)}%, average hourly range ${(hourlyRange * 100).toFixed(1)}%${volumeTrend === null ? "" : `, hourly volume last 6h vs the 18h before: ${volumeTrend.toFixed(2)}x`}`,
         `   change 5m ${pct(t.change5m)}, 1h ${pct(t.change1h)}, 6h ${pct(t.change6h)}, 24h ${pct(t.change24h)}`,
         ...chartLines(charts, "   "),
       ].join("\n"),
