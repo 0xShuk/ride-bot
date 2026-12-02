@@ -27,6 +27,7 @@ describe("fund profiles", () => {
     expect(c.MIN_CALL_USDC).toBe(95);
     expect(c.STOP_LOSS).toBe(0.15);
     expect(c.SKIP_MINTS.has("12nord6GuoXXzjuCanmu6RGDgd4LatVbzPBQep5rride")).toBe(true);
+    expect(c.SKIP_MINTS.has("DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP")).toBe(true); // SI, 1% transfer fee
     expect(c.parseWindows("1440,2880")).toEqual([1440, 2880]);
     vi.unstubAllEnvs();
     vi.resetModules();

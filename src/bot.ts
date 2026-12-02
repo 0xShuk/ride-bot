@@ -119,7 +119,17 @@ export class Bot {
     const kept: { token: (typeof ranked)[number]; roundTripCost: number; hourly: Candle[] }[] = [];
     const skipped: string[] = [];
     const quiet: string[] = [];
+    const feeCoins: string[] = [];
     for (const t of ranked) {
+      // Ride can't trade a coin with a transfer fee. Unreadable mint: skip it rather than risk a call.
+      const fee = await this.chain.hasTransferFee(t.mint).catch((e) => {
+        console.log(`[decide] ${t.symbol}: can't read its mint (${e instanceof Error ? e.message : e}), skipping`);
+        return true;
+      });
+      if (fee) {
+        feeCoins.push(t.symbol);
+        continue;
+      }
       const l = await this.ride.limits(this.wallet.toBase58(), t.mint);
       if (l && (l.dailyFundRemaining <= 0 || l.velocityRemaining <= 0)) {
         console.log(`[decide] fund limit reached (daily ${l.dailyFundRemaining}, hourly ${l.velocityRemaining}): skipping round`);
@@ -141,6 +151,7 @@ export class Bot {
       kept.push({ token: t, roundTripCost: cost, hourly });
       if (kept.length === SHORTLIST_SIZE) break;
     }
+    if (feeCoins.length) console.log(`[decide] transfer fee or unreadable mint: ${feeCoins.join(", ")}`);
     if (quiet.length) console.log(`[decide] moves too little (average hourly range): ${quiet.join(", ")}`);
     if (skipped.length) console.log(`[decide] too costly to trade at $${usdc}: ${skipped.join(", ")}`);
     if (!kept.length) {

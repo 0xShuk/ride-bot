@@ -203,6 +203,10 @@ export const SKIP_MINTS = new Set([
   "CASHx9KJUStyftLFWGvEVf59SGeG9sh5FfcnZMVPCASH", // CASH
   "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6", // USDY
   "HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr", // EURC
+  // Owner 2026-12-02: SI, Token-2022 with a 1% transfer fee, which Ride doesn't support (the 2026-11-27
+  // call failed with "Could not assemble the trade tx"). Any transfer-fee coin is also skipped by
+  // Chain.hasTransferFee; this keeps SI out even if that check can't run.
+  "DEW9dSN6QpWyNthphCpMmAbZP1Q4cEKR9xQXAri98WDP", // SI
   FUND.bondMint,
 ]);
 

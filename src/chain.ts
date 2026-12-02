@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import { BorshCoder, type Idl } from "@coral-xyz/anchor";
+import { getMint, getTransferFeeConfig, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { FUND, PROGRAMS, USDC_MINT } from "./config";
@@ -23,6 +24,8 @@ export function parseKeypair(secret: string): Keypair {
 
 export class Chain {
   readonly connection: Connection;
+  /** Per mint: refused by ride-api for its transfer fee (see hasTransferFee). */
+  private transferFee = new Map<string, boolean>();
   constructor(rpcUrl: string) {
     this.connection = new Connection(rpcUrl, "confirmed");
   }
@@ -39,6 +42,31 @@ export class Chain {
 
   async solBalance(owner: PublicKey): Promise<number> {
     return (await this.connection.getBalance(owner)) / 1e9;
+  }
+
+  /**
+   * A Token-2022 coin with a transfer fee, which ride-api refuses (policy check_transferFeeZero): a fee above 0%,
+   * or a 0% fee whose authority is still live (the issuer could switch a fee on after the fund buys). A 0% fee
+   * with a renounced authority is allowed, as ride-api allows it. Throws if the mint can't be read.
+   */
+  async hasTransferFee(mint: string): Promise<boolean> {
+    const hit = this.transferFee.get(mint);
+    if (hit !== undefined) return hit;
+    const pk = new PublicKey(mint);
+    const info = await this.connection.getAccountInfo(pk);
+    if (!info) throw new Error(`mint ${mint} not found`);
+    let fee = false; // classic SPL tokens have no extensions
+    if (info.owner.equals(TOKEN_2022_PROGRAM_ID)) {
+      const cfg = getTransferFeeConfig(await getMint(this.connection, pk, "confirmed", TOKEN_2022_PROGRAM_ID));
+      if (cfg) {
+        const bps = Math.max(cfg.olderTransferFee.transferFeeBasisPoints, cfg.newerTransferFee.transferFeeBasisPoints);
+        fee = bps > 0 || !cfg.transferFeeConfigAuthority.equals(PublicKey.default);
+      }
+    }
+    // Cached for the process: a renounced authority can't come back, so the answer only changes for coins
+    // already refused (a live authority could lower the fee to 0%; a restart picks that up).
+    this.transferFee.set(mint, fee);
+    return fee;
   }
 
   /** The call's swap as it ran: USDC spent and output atoms received (0/0 until executed). */
