@@ -61,7 +61,7 @@ $300 trades and 2% costs** (scripts in the session scratchpad; data in `credit-r
 - **Exit:** close outright at +20% by the sell quote, no Claude review. On the 1,637 high-vol calls: +$12.3 a call
   (trimmed of the top 1%), against +$10.4 trailing from 20% keeping 75%, +$8.4 holding to the end, +$8.8 closing at
   +10%. Still +$11 at 3% costs.
-- **Stop:** -30% after two checks (owner). For the bot's P&L this changes nothing (the bond is gone from -3.3%); it
+- **Stop:** -40% after two checks (owner 2026-12-11; was -30% the same day). For the bot's P&L this changes nothing (the bond is gone from -3.3%); it
   limits the fund's loss.
 - **Window:** 3 days, fixed in the profile (`windowsMin`, ignores `WINDOWS_MINUTES`). The first deploy (2026-12-11) read
   the shared `WINDOWS_MINUTES` because `ALPHASZN_WINDOWS_MINUTES` was never set on Render, and opened 6-hour calls.

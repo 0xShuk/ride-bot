@@ -177,9 +177,9 @@ const PROFILES: Record<string, Profile> = {
     takeProfit: 0.2,
     takeProfitClose: true,
     holdReviewEverySecs: 15 * 60,
-    // Owner 2026-12-11: any call down 30% closes. (The caller's loss stops at the $10 bond from about -3.3% on a
-    // $300 trade, so this stop protects the fund, not the bot's P&L.)
-    stopLoss: 0.3,
+    // Owner 2026-12-11: any call down 40% closes (was 30% the same day). The caller's loss stops at the $10 bond from
+    // about -3.3% on a $300 trade, so this stop limits the fund's loss, not the bot's P&L.
+    stopLoss: 0.4,
     lossReview: null,
     profitLockFrom: null,
     profitLock: 0,

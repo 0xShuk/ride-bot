@@ -20,7 +20,7 @@ describe("alphaszn profile", async () => {
     expect(c.FUND.bondAtoms).toBe(10_000_000n);
     expect(c.HARD_STOP_USD).toBe(200);
     expect(c.MAX_TRADE_USDC).toBe(300);
-    expect(c.STOP_LOSS).toBe(0.3);
+    expect(c.STOP_LOSS).toBe(0.4);
     expect(c.TAKE_PROFIT).toBe(0.2);
     expect(c.CALLER_SHARE).toBeCloseTo(0.81);
   });
@@ -30,16 +30,17 @@ describe("alphaszn profile", async () => {
     expect(exitStep({ pnl: 0.2, peak: 0.2, now: 0, swing: 0, below: 0, lastReviewAt: null })).toMatchObject({ step: "close" });
   });
 
-  it("closes at -30% after two checks in a row, and rides out anything above", () => {
-    expect(exitStep({ pnl: -0.29, peak: 0.1, now: 0, swing: 0, below: 3, lastReviewAt: null })).toEqual({ step: "none", below: 0 });
-    expect(exitStep({ pnl: -0.3, peak: 0.1, now: 0, swing: 0, below: 0, lastReviewAt: null })).toEqual({ step: "none", below: 1 });
-    expect(exitStep({ pnl: -0.31, peak: 0.1, now: 0, swing: 0, below: 1, lastReviewAt: null })).toMatchObject({ step: "close" });
+  it("closes at -40% after two checks in a row, and rides out anything above", () => {
+    expect(exitStep({ pnl: -0.39, peak: 0.1, now: 0, swing: 0, below: 3, lastReviewAt: null })).toEqual({ step: "none", below: 0 });
+    expect(exitStep({ pnl: -0.4, peak: 0.1, now: 0, swing: 0, below: 0, lastReviewAt: null })).toEqual({ step: "none", below: 1 });
+    expect(exitStep({ pnl: -0.41, peak: 0.1, now: 0, swing: 0, below: 1, lastReviewAt: null })).toMatchObject({ step: "close" });
   });
 
   it("gets a sell quote near either line only", () => {
     expect(worthQuoting(0.0, null, false)).toBe(false);
     expect(worthQuoting(0.185, null, false)).toBe(true);
-    expect(worthQuoting(-0.285, null, false)).toBe(true);
+    expect(worthQuoting(-0.285, null, false)).toBe(false);
+    expect(worthQuoting(-0.385, null, false)).toBe(true);
   });
 });
 
