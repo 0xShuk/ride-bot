@@ -31,6 +31,21 @@ export type CallRow = {
   /** The bond receipt is settled for the bot: claimed (by the bot, the website or the crank), or nothing
    *  is owed to it. Ride v2 doesn't return a bond by itself: the caller claims it (WithdrawPayoff). */
   bondClaimed: boolean;
+  /** The bot's own P&L on the call in USD once settled (USDC-bond funds): its profit share on a win, the bond it
+   *  lost on a loss. Network costs are in solCostUsd. */
+  callerPnlUsd: number | null;
+  /** SOL spent opening the call (fees and rent), valued at the SOL price then, in USD. */
+  solCostUsd: number | null;
+};
+
+/** The bot's own running P&L on this fund. */
+export type Ledger = {
+  /** Sum of callerPnlUsd minus every call's solCostUsd. */
+  realizedUsd: number;
+  settled: number;
+  wins: number;
+  /** Calls whose result isn't recorded yet (building, open, closing, or resolved without a caller P&L). */
+  unsettled: number;
 };
 
 export interface Store {
@@ -48,6 +63,18 @@ export interface Store {
   callsSince(sinceMs: number): Promise<number>;
   /** Finished calls (resolved, or failed after their proposal was made) since `sinceMs` whose bond isn't settled. */
   unclaimedBonds(sinceMs: number): Promise<CallRow[]>;
+  ledger(): Promise<Ledger>;
+}
+
+export function ledgerOf(calls: CallRow[]): Ledger {
+  const opened = calls.filter((c) => !(c.status === "failed" && c.proposalPk === null));
+  const settled = opened.filter((c) => c.callerPnlUsd !== null);
+  return {
+    realizedUsd: settled.reduce((s, c) => s + c.callerPnlUsd!, 0) - opened.reduce((s, c) => s + (c.solCostUsd ?? 0), 0),
+    settled: settled.length,
+    wins: settled.filter((c) => c.callerPnlUsd! > 0).length,
+    unsettled: opened.filter((c) => c.callerPnlUsd === null && c.status !== "failed").length,
+  };
 }
 
 export class MemoryStore implements Store {
@@ -76,6 +103,8 @@ export class MemoryStore implements Store {
       error: null,
       createdAt: Date.now(),
       bondClaimed: false,
+      callerPnlUsd: null,
+      solCostUsd: null,
     };
     this.calls.push(row);
     return row;
@@ -94,6 +123,9 @@ export class MemoryStore implements Store {
   }
   async unclaimedBonds(sinceMs: number) {
     return this.calls.filter((c) => finished(c) && !c.bondClaimed && c.createdAt >= sinceMs);
+  }
+  async ledger() {
+    return ledgerOf(this.calls);
   }
 }
 
@@ -120,6 +152,8 @@ const COLS: Record<keyof CallRow, string> = {
   error: "error",
   createdAt: "created_at",
   bondClaimed: "bond_claimed",
+  callerPnlUsd: "caller_pnl_usd",
+  solCostUsd: "sol_cost_usd",
 };
 
 const fromRow = (r: Record<string, unknown>): CallRow => {
@@ -127,7 +161,7 @@ const fromRow = (r: Record<string, unknown>): CallRow => {
   for (const [k, col] of Object.entries(COLS)) out[k] = r[col];
   // pg returns bigint/numeric as strings.
   for (const k of ["id", "durationSecs", "usdcRequested", "outputDecimals", "createdAt"]) out[k] = Number(out[k]);
-  for (const k of ["inputUsd", "executedAt", "peakPnlPct", "lastReviewAt", "realizedPnlUsd"]) out[k] = out[k] === null ? null : Number(out[k]);
+  for (const k of ["inputUsd", "executedAt", "peakPnlPct", "lastReviewAt", "realizedPnlUsd", "callerPnlUsd", "solCostUsd"]) out[k] = out[k] === null ? null : Number(out[k]);
   return out as CallRow;
 };
 
@@ -174,6 +208,8 @@ export class PgStore implements Store {
       alter table ridebot.calls add column if not exists last_review_at bigint;
       alter table ridebot.calls add column if not exists fund text not null default 'fomcvault';
       alter table ridebot.calls add column if not exists bond_claimed boolean not null default false;
+      alter table ridebot.calls add column if not exists caller_pnl_usd numeric;
+      alter table ridebot.calls add column if not exists sol_cost_usd numeric;
       alter table ridebot.decisions add column if not exists fund text not null default 'fomcvault';`);
   }
 
@@ -224,6 +260,11 @@ export class PgStore implements Store {
       [this.fund, sinceMs],
     );
     return rows.map(fromRow);
+  }
+
+  async ledger() {
+    const { rows } = await this.pool.query("select * from ridebot.calls where fund = $1", [this.fund]);
+    return ledgerOf(rows.map(fromRow));
   }
 
   async callsSince(sinceMs: number) {

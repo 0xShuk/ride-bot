@@ -18,7 +18,13 @@ services:
         value: "false"
       # One worker runs every fund in FUNDS (scripts/start-all.mjs); <FUND>_* overrides the shared values.
       - key: FUNDS
-        value: ridor # fomcvault retired by ride-api 2026-11-25
+        value: ridor,alphaszn # fomcvault retired by ride-api 2026-11-25; ridor kept only to claim its last bonds
+      - key: RIDOR_KILL_SWITCH
+        value: "true" # owner 2026-12-11: no new Ridor calls
+      - key: ALPHASZN_WINDOWS_MINUTES
+        value: "2880" # 2-day calls (replay: +$11.6 a call at 48h vs +$8.9 at 24h)
+      - key: ALPHASZN_DRY_RUN
+        value: "false"
       - key: RIDOR_WINDOWS_MINUTES
         value: "1440"
       - key: RIDOR_DRY_RUN

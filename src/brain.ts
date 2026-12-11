@@ -37,6 +37,10 @@ export type Candidate = {
   hourlyRange: number;
   /** USD volume per hour over the last 6h vs the 18h before (1.5 = 50% more); null if unknown. */
   volumeTrend: number | null;
+  /** Std of hourly log returns over the last 24h, times sqrt(24) (0.2 = 20%); target style only. */
+  dailyVol?: number;
+  /** Last close vs the highest high of the last 7 days (-0.4 = 40% under); target style only. */
+  offHigh7d?: number | null;
 };
 /** One of the bot's calls still inside its window; pnl from the market price, null if unpriced. */
 export type OpenCall = { symbol: string; minutesLeft: number; pnl: number | null };
@@ -48,7 +52,22 @@ const hours = (m: number) =>
   m % 60 ? `${m} minutes` : m % 1440 === 0 ? `${m / 1440} day${m === 1440 ? "" : "s"}` : `${m / 60} hour${m === 60 ? "" : "s"}`;
 
 function system(windows: WindowMin[]): string {
-  return STYLE === "swing" ? swingSystem(windows) : steadySystem(windows);
+  return STYLE === "swing" ? swingSystem(windows) : STYLE === "target" ? targetSystem(windows) : steadySystem(windows);
+}
+
+/** alphasznv2: fixed $10 USDC bond, 90% profit share, calls closed outright at the take-profit or the stop. */
+function targetSystem(windows: WindowMin[]): string {
+  return `You pick calls for an autonomous caller on a community trading vault on Solana.
+Each call has the vault buy one token with about $300 of USDC and sell it back after ${windows.map(hours).join(" or ")}. The caller puts up a $10 bond: on a profit it keeps the bond and earns 81% of the trade's profit; on a loss the bond covers the vault's loss, so the most a call can cost the caller is $10.
+A call closes automatically the moment it is up ${TAKE_PROFIT * 100}% (about +$48 for the caller), or if it falls ${(STOP_LOSS ?? 0) * 100}%. Otherwise it is sold when the window ends.
+Calls are Up only. So the only question is: which candidate's price is most likely to rise ${TAKE_PROFIT * 100}% above where you buy at some point in the window? A dip on the way does not matter; a coin that never gets there costs $10.
+What a replay of 3,298 past calls on this platform showed (use it, don't recite it):
+- Volatility pays. Coins moving under 6% a day lost money whatever the exit; the most volatile quarter paid best. Every candidate here already moves 14.5%+ a day; among them, more movement is better, not worse.
+- Coins sitting 40%+ under their 7-day high touched +20% most often (60% of calls), and coins down 20%+ on the day did well too: volatile coins snap back. Coins up 50%+ on the day also paid, through continuation.
+- The weakest calls were coins grinding up 0-50% on the day in the middle of a run, and coins pinned at their 7-day high.
+Each candidate shows its daily volatility, how far it is under its 7-day high, its changes, hourly and 4-hour closes, hourly volumes and the round-trip swap cost.
+Call the best candidate most rounds: a fair pick has paid on average in this vault's terms. Pass only when every candidate looks broken: a likely rug or a collapse with no buyers at all (volume vanished, every bounce sold), or a coin that is clearly dead.
+${MIX}`;
 }
 
 function swingSystem(windows: WindowMin[]): string {
@@ -104,9 +123,9 @@ const chartLines = (charts: Chart[], indent: string) =>
 
 export function describe(cands: Candidate[]): string {
   return cands
-    .map(({ token: t, charts, roundTripCost, tier, hourlyRange, volumeTrend }, i) =>
+    .map(({ token: t, charts, roundTripCost, tier, hourlyRange, volumeTrend, dailyVol, offHigh7d }, i) =>
       [
-        `${i + 1}. ${t.symbol} (${tier} cap) — price $${t.price.toPrecision(5)}, liquidity ${usd(t.liquidity)}, 24h volume ${usd(t.volume24h)}, round-trip cost ~${(roundTripCost * 100).toFixed(2)}%, average hourly range ${(hourlyRange * 100).toFixed(1)}%${volumeTrend === null ? "" : `, hourly volume last 6h vs the 18h before: ${volumeTrend.toFixed(2)}x`}`,
+        `${i + 1}. ${t.symbol} (${tier} cap) — price $${t.price.toPrecision(5)}, liquidity ${usd(t.liquidity)}, 24h volume ${usd(t.volume24h)}, round-trip cost ~${(roundTripCost * 100).toFixed(2)}%, average hourly range ${(hourlyRange * 100).toFixed(1)}%${dailyVol === undefined ? "" : `, daily volatility ${(dailyVol * 100).toFixed(1)}%`}${offHigh7d === undefined || offHigh7d === null ? "" : `, ${(-offHigh7d * 100).toFixed(0)}% under its 7-day high`}${volumeTrend === null ? "" : `, hourly volume last 6h vs the 18h before: ${volumeTrend.toFixed(2)}x`}`,
         `   change 5m ${pct(t.change5m)}, 1h ${pct(t.change1h)}, 6h ${pct(t.change6h)}, 24h ${pct(t.change24h)}`,
         ...chartLines(charts, "   "),
       ].join("\n"),

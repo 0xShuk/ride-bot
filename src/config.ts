@@ -4,8 +4,9 @@
 type Profile = {
   fund: { key: string; symbol: string; realm: string; governance: string; bondMint: string; bondAtoms: bigint };
   /** steady: 4- to 6-hour calls on volatile coins, closing at +5% or trailing for more.
-   *  swing: few 1- to 2-day calls chasing big moves. */
-  style: "steady" | "swing";
+   *  swing: few 1- to 2-day calls chasing big moves.
+   *  target: 2-day calls on very volatile coins, closed outright at the take-profit (alphasznv2). */
+  style: "steady" | "swing" | "target";
   /** The most one call asks for, as a share of the live USDC treasury. A hair under the fund's cap, so a
    *  small treasury move between build and execute doesn't trip SpendingLimitExceeded. */
   sizeShare: number;
@@ -39,6 +40,19 @@ type Profile = {
   minHourlyRange: number;
   minLiquidityUsd: number;
   minVolume24hUsd: number;
+  /** At the take-profit, close outright instead of asking Claude (no hold, no trail). */
+  takeProfitClose?: boolean;
+  /** The most one call asks for, in USDC, on top of sizeShare (the fund's absolute spending limit). */
+  maxTradeUsdc?: number;
+  /** The most of the bot's own calls open at once; null = no cap. */
+  maxOpen?: number | null;
+  /** Stop new calls once the bot's own P&L (settled calls, plus every open call counted as a lost bond,
+   *  plus the next call's bond) would be at or under minus this, in USD. USDC-bond funds only. */
+  hardStopUsd?: number | null;
+  /** Share of a winning trade's profit the caller receives (profit share after Ride's 10% fee). */
+  callerShare?: number;
+  /** Skip a coin whose daily volatility (std of hourly log returns over 24h, times sqrt 24) is under this. */
+  minDailyVol?: number | null;
 };
 
 const PROFILES: Record<string, Profile> = {
@@ -125,6 +139,54 @@ const PROFILES: Record<string, Profile> = {
     minLiquidityUsd: 50_000, // the fund allows $20K; calls are ~$120
     minVolume24hUsd: 250_000,
   },
+  // Owner 2026-12-11: a fresh start on AlphaSzn v2 after Ridor lost its treasury. USDC bond, so the bot keeps its
+  // own P&L in dollars. Numbers below from replaying 3,298 Ride calls (all vaults, to 2026-12-01) on 15-minute
+  // paths with this fund's payout (see DESIGN.md "AlphaSzn").
+  alphaszn: {
+    fund: {
+      key: "alphasznv2",
+      symbol: "ASZN",
+      realm: "9EdeFQbmGoWDU99L7WaTymJSJ8Zyokad1g8fn79YmcVh",
+      governance: "BmwJ3Pu7ZYKPj8ZfJwQVzkEzvMXtDkyUMjTQEzWY3SnL",
+      bondMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
+      bondAtoms: 10_000_000n, // $10, fixed
+    },
+    style: "target",
+    // The fund's spending limit is an absolute $300 a trade; the bond is fixed, so the caller risks $10 whatever the
+    // size and every call should take the most the fund allows. Treasury ~$732 on 2026-12-11.
+    sizeShare: 0.97,
+    maxTradeUsdc: 300,
+    slots: null,
+    // Replay (high-vol coins, +20% take-profit): $10.5 a call at $250, $7 at $200, $3.5 at $150, $0.2 at $100.
+    minCallUsdc: 200,
+    // Judgment, not replay: 4 a day keeps the $200 stop at least five days of calls away.
+    maxCallsPerDay: 4,
+    maxOpen: 2,
+    // Owner 2026-12-11: stop at a $200 loss; never lose the whole balance.
+    hardStopUsd: 200,
+    callerShare: 0.9 * 0.9, // 90% profit share, less Ride's 10% fee (checked against 9 settled alphasznv2 payouts)
+    // Replay, 1,637 calls on coins with 14.5%+ daily vol: closing at +20% made $12.3 a call (trimmed of the top 1%),
+    // the best of +10..40% and of trailing exits (trail from 20% keeping 75%: $10.4; hold to the end: $8.4).
+    takeProfit: 0.2,
+    takeProfitClose: true,
+    holdReviewEverySecs: 15 * 60,
+    // Owner 2026-12-11: any call down 30% closes. (The caller's loss stops at the $10 bond from about -3.3% on a
+    // $300 trade, so this stop protects the fund, not the bot's P&L.)
+    stopLoss: 0.3,
+    lossReview: null,
+    profitLockFrom: null,
+    profitLock: 0,
+    lockFloor: 0.2,
+    trailFrom: 1,
+    pullbackReview: 0.05,
+    maxPump5mPct: 4,
+    maxRoundTripCost: 0.03, // replay at 3% costs still $11 a call
+    minHourlyRange: 0,
+    // Replay by daily-vol quartile: under 6.3% lost $5.4 a call, 6.3-14.5% about even, 14.5-33% +$8, 33%+ +$20.
+    minDailyVol: 0.145,
+    minLiquidityUsd: 100_000,
+    minVolume24hUsd: 250_000,
+  },
 };
 
 const FUND_KEY = process.env.FUND_KEY?.trim() || "fomcvault";
@@ -134,6 +196,12 @@ if (!P) throw new Error(`FUND_KEY "${FUND_KEY}": use one of ${Object.keys(PROFIL
 export const FUND = P.fund;
 export const STYLE = P.style;
 export const MAX_CALLS_PER_DAY = P.maxCallsPerDay;
+export const MAX_OPEN = P.maxOpen ?? null;
+export const HARD_STOP_USD = P.hardStopUsd ?? null;
+export const CALLER_SHARE = P.callerShare ?? null;
+export const MAX_TRADE_USDC = P.maxTradeUsdc ?? Infinity;
+export const TAKE_PROFIT_CLOSE = P.takeProfitClose ?? false;
+export const MIN_DAILY_VOL = P.minDailyVol ?? null;
 
 export const PROGRAMS = {
   sowellGov: "soGovSpYWEyohCPzQu3cwKrvBDBqL4kCbj3kBXvD8LW",

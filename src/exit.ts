@@ -11,6 +11,7 @@ import {
   PULLBACK_REVIEW,
   STOP_LOSS,
   TAKE_PROFIT,
+  TAKE_PROFIT_CLOSE,
   TRAIL_FROM,
   TRAIL_KEEP,
   TRAIL_SWINGS,
@@ -71,6 +72,8 @@ export type ExitState = {
  */
 export function exitStep(s: ExitState): ExitStep & { below: number } {
   const { pnl, peak, now, swing, below, lastReviewAt } = s;
+  // Close outright at the take-profit (no review, no confirming check: the gain is a real sell quote).
+  if (TAKE_PROFIT_CLOSE && pnl >= TAKE_PROFIT) return { step: "close", why: `reached the ${pc(TAKE_PROFIT)} take-profit`, below: 0 };
   const held = lastReviewAt !== null;
   const close = closeLine(peak, swing, held);
   if (close && pnl <= close.line) {

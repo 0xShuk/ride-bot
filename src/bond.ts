@@ -55,6 +55,23 @@ export function bondState(bet: BetAccount | null, receipt: ReceiptAccount | null
   return { state: "claim", tokens: caller, cancelled: false };
 }
 
+/** The caller's own P&L on a settled call with a USDC bond, in USD: on a profit, `share` of the trade's profit
+ *  (paid to the caller's wallet at the sale); on a loss, the part of the bond that doesn't come back. */
+export function callerPnlUsd(pnlUsdc: bigint, bondAtoms: bigint, share: number): number {
+  if (pnlUsdc >= 0n) return (Number(pnlUsdc) / 1e6) * share;
+  const { caller } = splitV2Bond(bondAtoms, pnlUsdc, 1n, 1n);
+  return -Number(bondAtoms - caller) / 1e6;
+}
+
+export type BetResult =
+  /** Settled: the trade's P&L (USDC atoms) and the bond put up (atoms of the bond coin). */
+  | { state: "settled"; pnlUsdc: bigint; bondAtoms: bigint }
+  /** Cancelled: nothing was traded; the whole bond is refunded. */
+  | { state: "cancelled"; bondAtoms: bigint }
+  | { state: "pending" }
+  /** The bet or the bond receipt account is gone. */
+  | { state: "gone" };
+
 /** Reads the bot's bond on `proposalPk` and claims it if anything is owed. */
 export class Bonds {
   private treasuryWallet: PublicKey | null = null;
@@ -66,6 +83,18 @@ export class Bonds {
     const { bet, receipt } = this.addresses(new PublicKey(proposalPk));
     const [b, r] = await this.connection.getMultipleAccountsInfo([bet, receipt]);
     return bondState(b ? decodeBet(b.data) : null, r ? decodeReceipt(r.data) : null);
+  }
+
+  /** The bet's result as the chain records it: the bot's own source for its P&L. */
+  async result(proposalPk: string): Promise<BetResult> {
+    const { bet, receipt } = this.addresses(new PublicKey(proposalPk));
+    const [b, r] = await this.connection.getMultipleAccountsInfo([bet, receipt]);
+    if (!b || !r) return { state: "gone" };
+    const bt = decodeBet(b.data);
+    const bondAtoms = decodeReceipt(r.data).amount;
+    if (bt.cancelled) return { state: "cancelled", bondAtoms };
+    if (!bt.pnlSet) return { state: "pending" };
+    return { state: "settled", pnlUsdc: bt.pnlUsdc, bondAtoms };
   }
 
   /** Sends WithdrawPayoff for the bot's bond receipt, signed and paid by the bot. Returns the signature. */

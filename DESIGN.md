@@ -28,6 +28,48 @@ A bot that makes Up calls on the Ride fund **fomcvault** on its own, through rid
 | Calls on the whole fund per hour | 7 |
 | Blue chips (SOL, cbBTC, WETH, LSTs) | 8 open, 8 per day per coin |
 
+## AlphaSzn v2 (`FUND_KEY=alphaszn`, from 2026-12-11)
+
+Owner 2026-12-11: Ridor's strategy lost its whole treasury; a fresh start on AlphaSzn v2. Ridor stays in `FUNDS` with
+its kill switch on, only so its last bonds are still claimed.
+
+| | |
+|---|---|
+| Fund key | `alphasznv2`, realm `9EdeFQbmGoWDU99L7WaTymJSJ8Zyokad1g8fn79YmcVh`, governance `BmwJ3Pu7ZYKPj8ZfJwQVzkEzvMXtDkyUMjTQEzWY3SnL` |
+| Bond | $10 USDC, fixed |
+| Trade | up to $300 a call (the fund's absolute spending limit); treasury ~$732 on 2026-12-11 |
+| Caller payout | 90% of profit less Ride's 10% fee = 81% (matches 9 settled alphasznv2 payouts). On a loss the bond covers the fund first: past about -3.3% on $300 the whole $10 is gone, and never more |
+| Fund limits | 10 calls an hour per wallet, 8 open and 9 a day per coin, 36 a day on the fund (shared) |
+
+**Own P&L, in USDC.** Each settled call's result is read from its bet on chain (`pnlUsdc`), and the bot's share is
+worked out with the fund's rule (`callerPnlUsd`): 81% of a profit, or the part of the bond not returned on a loss.
+The SOL each opening spends is valued in USD and subtracted. Columns `caller_pnl_usd`, `sol_cost_usd`; every settle
+message and the daily summary show the running total, and the summary also shows the wallet's USDC as a cross-check
+(wallet started at $301.04 USDC on 2026-12-11).
+
+**Hard stop: $200 (owner).** No new call once settled P&L minus (calls not yet settled + the next one) × ($10 bond
++ $3 network allowance) would reach -$200. Counting every open call as already lost means the stop can't be overshot.
+
+**Strategy, from a replay of 3,298 Ride calls (all vaults, to 2026-12-01, 15-minute paths), with this fund's payout,
+$300 trades and 2% costs** (scripts in the session scratchpad; data in `credit-rating/data`):
+- **Coins:** daily volatility (std of hourly log returns over 24h × √24) at least 14.5%. By quartile: under 6.3% lost
+  $5.4 a call whatever the exit, 6.3-14.5% about even, 14.5-33% +$8, 33%+ +$20. Jupiter-verified, $100K+ liquidity,
+  $250K+ 24h volume, round trip ≤ 3%, no 5-minute jump over 4%. The shortlist ranks by how much a coin is moving
+  either way (`targetScore`): among volatile coins, those 40%+ under their 7-day high reached +20% in 60% of calls,
+  and coins down 20%+ or up 50%+ on the day beat steady climbers (0-50% on the day did worst). Claude sees each
+  coin's daily volatility and distance from its 7-day high, and is told this.
+- **Exit:** close outright at +20% by the sell quote, no Claude review. On the 1,637 high-vol calls: +$12.3 a call
+  (trimmed of the top 1%), against +$10.4 trailing from 20% keeping 75%, +$8.4 holding to the end, +$8.8 closing at
+  +10%. Still +$11 at 3% costs.
+- **Stop:** -30% after two checks (owner). For the bot's P&L this changes nothing (the bond is gone from -3.3%); it
+  limits the fund's loss.
+- **Window:** 2 days. Same high-vol calls cut short: +$11.6 a call at 48h, +$8.9 at 24h, +$4 at 12h.
+- **Size:** the most the fund allows, at least $200 (EV a call: $10.5 at $250, $7 at $200, $3.5 at $150).
+- **Pace (judgment, not replay):** at most 2 of the bot's calls open and 4 a day.
+- **What the replay can't show:** these were other callers' picks, not the bot's (the bot's own 217 past calls did
+  worse: +$1.4 a call on high-vol coins, mostly 1-6h windows); 15-minute paths miss wicks; it covers one memecoin
+  regime. Expect a 40-50% win rate with long losing streaks: twenty $10 losses in a row hit the stop.
+
 ## Second fund: Ridor (`FUND_KEY=ridor`)
 
 Same code, one process per fund (`FUND_KEY`, default `fomcvault`; settings in `src/config.ts` `PROFILES`).

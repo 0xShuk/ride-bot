@@ -3,11 +3,16 @@
 import { randomUUID } from "node:crypto";
 import type { Keypair, PublicKey } from "@solana/web3.js";
 import { type Candidate, type OpenCall, Brain } from "./brain";
-import { Bonds } from "./bond";
+import { Bonds, callerPnlUsd } from "./bond";
 import { type Chain } from "./chain";
 import {
+  CALLER_SHARE,
   DECIDE_EVERY_MS,
   FUND,
+  HARD_STOP_USD,
+  MAX_OPEN,
+  MAX_TRADE_USDC,
+  MIN_DAILY_VOL,
   MAX_CALLS_PER_DAY,
   MIN_CALL_USDC,
   MAX_ROUND_TRIP_COST,
@@ -26,7 +31,7 @@ import {
 import { exitStep, worthQuoting } from "./exit";
 import type { Candle, Market } from "./market";
 import { type BuildOk, type RideApi, isReset, isTransient } from "./ride";
-import { callSize, hourlyRange, shortlist, tier, volumeTrend } from "./rules";
+import { callSize, dailyVol, hourlyRange, offHigh, shortlist, tier, volumeTrend } from "./rules";
 import type { CallRow, Store } from "./store";
 import type { Telegram } from "./telegram";
 
@@ -39,6 +44,12 @@ const BOND_LOOKBACK_MS = 30 * 24 * 3600_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const money = (n: number) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const mins = (secs: number) => (secs >= 3600 ? `${secs / 3600}h` : `${secs / 60}m`);
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+/** Network cost allowed for each call not yet settled when checking the hard stop (a call uses ~0.015 SOL). */
+const SOL_ALLOWANCE_USD = 3;
+/** The bond is USDC, so the bot can keep its own P&L in dollars. */
+const USDC_BOND = FUND.bondMint === USDC_MINT && CALLER_SHARE !== null;
+const BOND_USD = Number(FUND.bondAtoms) / 1e6;
 
 export class Bot {
   private lowBalanceAlertAt = 0;
@@ -53,6 +64,7 @@ export class Bot {
   /** Per coin: typical 1-minute swing (mean high-low range / close), refreshed every 5 minutes. */
   private swings = new Map<string, { swing: number; at: number }>();
   private lastBondCheckAt = 0;
+  private hardStopAlertAt = 0;
   private bonds: Bonds;
 
   constructor(
@@ -95,7 +107,12 @@ export class Bot {
     const active = await this.store.activeCalls();
     // Calls whose USDC is still out (an early-closed one comes back within minutes).
     const open = active.filter((c) => c.status === "building" || c.status === "open").length;
-    const usdc = callSize(await this.chain.treasuryUsdc(), open, SLOTS, SIZE_SHARE, SLOTS_FROM_USDC);
+    if (MAX_OPEN !== null && open >= MAX_OPEN) {
+      console.log(`[decide] ${open} calls open, the bot's cap is ${MAX_OPEN}: skipping round`);
+      return;
+    }
+    if (!(await this.underHardStop())) return;
+    const usdc = Math.floor(Math.min(MAX_TRADE_USDC, callSize(await this.chain.treasuryUsdc(), open, SLOTS, SIZE_SHARE, SLOTS_FROM_USDC)));
     if (usdc < MIN_CALL_USDC) {
       console.log(`[decide] call would be $${usdc}, under the $${MIN_CALL_USDC} minimum: waiting for capital to come back`);
       return;
@@ -116,7 +133,7 @@ export class Bot {
     // Six times the shortlist, then keep the ones with room under the fund's limits,
     // enough movement to reach the take-profit, and a cheap enough round trip at this call's size.
     const ranked = shortlist(tokens, verified, SHORTLIST_SIZE * 6, skip);
-    const kept: { token: (typeof ranked)[number]; roundTripCost: number; hourly: Candle[] }[] = [];
+    const kept: { token: (typeof ranked)[number]; roundTripCost: number; hourly: Candle[]; vol: number; off7d: number | null }[] = [];
     const skipped: string[] = [];
     const quiet: string[] = [];
     const feeCoins: string[] = [];
@@ -136,10 +153,16 @@ export class Bot {
         return;
       }
       if (l && (l.dailyTokenRemaining <= 0 || l.concurrentRemaining <= 0)) continue;
-      const hourly = await this.market.candles(t.mint, "1H", STYLE === "swing" ? 48 : 24).catch(() => []);
+      const week = await this.market.candles(t.mint, "1H", STYLE === "target" ? 168 : STYLE === "swing" ? 48 : 24).catch(() => []);
+      const hourly = week.slice(-48);
       const range = hourlyRange(hourly.slice(-24));
       if (range < MIN_HOURLY_RANGE) {
         quiet.push(`${t.symbol} ${(range * 100).toFixed(2)}%`);
+        continue;
+      }
+      const vol = dailyVol(week.slice(-25));
+      if (MIN_DAILY_VOL !== null && vol < MIN_DAILY_VOL) {
+        quiet.push(`${t.symbol} ${(vol * 100).toFixed(1)}%/day`);
         continue;
       }
       const quoted = await this.market.roundTripCost(t.mint, usdc, this.wallet.toBase58(), USDC_MINT).catch(() => null);
@@ -148,11 +171,11 @@ export class Bot {
         skipped.push(`${t.symbol} ${cost === null ? "no quote" : `${(cost * 100).toFixed(2)}%`}`);
         continue;
       }
-      kept.push({ token: t, roundTripCost: cost, hourly });
+      kept.push({ token: t, roundTripCost: cost, hourly, vol, off7d: offHigh(week) });
       if (kept.length === SHORTLIST_SIZE) break;
     }
     if (feeCoins.length) console.log(`[decide] transfer fee or unreadable mint: ${feeCoins.join(", ")}`);
-    if (quiet.length) console.log(`[decide] moves too little (average hourly range): ${quiet.join(", ")}`);
+    if (quiet.length) console.log(`[decide] moves too little: ${quiet.join(", ")}`);
     if (skipped.length) console.log(`[decide] too costly to trade at $${usdc}: ${skipped.join(", ")}`);
     if (!kept.length) {
       console.log("[decide] no eligible token with room and a cheap round trip");
@@ -160,14 +183,16 @@ export class Bot {
     }
 
     const cands: Candidate[] = await Promise.all(
-      kept.map(async ({ token, roundTripCost, hourly }) => ({
+      kept.map(async ({ token, roundTripCost, hourly, vol, off7d }) => ({
         token,
         roundTripCost,
         tier: tier(token),
         hourlyRange: hourlyRange(hourly.slice(-24)),
         volumeTrend: volumeTrend(hourly),
+        dailyVol: vol,
+        offHigh7d: off7d,
         charts:
-          STYLE === "swing"
+          STYLE === "swing" || STYLE === "target"
             ? [
                 { label: "1h", candles: hourly },
                 { label: "4h", candles: await this.market.candles(token.mint, "4H", 42).catch(() => []) },
@@ -218,6 +243,24 @@ export class Bot {
     });
   }
 
+  /**
+   * The hard stop (USDC-bond funds): no new call once the bot's own P&L, counting every call not yet settled and the
+   * next one as lost bonds (plus network costs), would be at or past minus HARD_STOP_USD. So the loss never goes past it.
+   */
+  private async underHardStop(): Promise<boolean> {
+    if (HARD_STOP_USD === null || !USDC_BOND) return true;
+    const l = await this.store.ledger();
+    const worst = l.realizedUsd - (l.unsettled + 1) * (BOND_USD + SOL_ALLOWANCE_USD);
+    if (worst > -HARD_STOP_USD) return true;
+    const msg = `Hard stop: P&L ${money(l.realizedUsd)} over ${l.settled} settled calls, ${l.unsettled} still open; another call could take the loss past ${money(-HARD_STOP_USD)}. No new calls.`;
+    console.log(`[decide] ${msg}`);
+    if (Date.now() - this.hardStopAlertAt > 6 * 3600_000) {
+      this.hardStopAlertAt = Date.now();
+      await this.tg.send(msg);
+    }
+    return false;
+  }
+
   private async balancesOk(): Promise<boolean> {
     const [bondCoins, sol] = await Promise.all([
       this.chain.tokenBalance(this.wallet, FUND.bondMint),
@@ -245,6 +288,7 @@ export class Bot {
       reason: c.reason,
       outputDecimals: c.decimals,
     });
+    const solBefore = await this.chain.solBalance(kp.publicKey).catch(() => null);
     let built: BuildOk | null = null;
     let lastError = "";
     for (let attempt = 1; attempt <= 4; attempt++) {
@@ -279,6 +323,7 @@ export class Bot {
       }
     }
 
+    if (built && solBefore !== null) await this.recordSolCost(row.id, solBefore);
     if (built && !lastError) {
       await this.store.updateCall(row.id, { status: "open" });
       await this.tg.send(`Opened ${c.symbol} Up · ${mins(c.durationSecs)} · ${money(c.usdc)}\n${c.reason}\nhttps://www.ride.markets/funds/${FUND.key}/proposal/${built.proposalPk}`);
@@ -289,6 +334,18 @@ export class Bot {
     } else {
       await this.store.updateCall(row.id, { status: "failed", error: lastError });
       await this.tg.send(`Could not open ${c.symbol}: ${lastError}`);
+    }
+  }
+
+  /** SOL the opening spent (fees, rent), in USD at the current SOL price. Best effort: a bond claim sent at the same
+   *  moment would be counted too, which only makes the ledger more cautious. */
+  private async recordSolCost(id: number, before: number): Promise<void> {
+    try {
+      const [after, prices] = await Promise.all([this.chain.solBalance(this.wallet), this.market.prices([SOL_MINT])]);
+      const px = prices.get(SOL_MINT);
+      if (px && before > after) await this.store.updateCall(id, { solCostUsd: (before - after) * px });
+    } catch (e) {
+      console.log(`[open] SOL cost not recorded: ${e instanceof Error ? e.message : e}`);
     }
   }
 
@@ -411,11 +468,46 @@ export class Bot {
     for (const c of calls) {
       if (!c.proposalPk || c.executedAt === null) continue;
       if (c.status === "open" && now < c.executedAt + c.durationSecs) continue;
+      if (USDC_BOND) {
+        await this.settleFromChain(c);
+        continue;
+      }
       const pnl = await this.ride.realized(c.proposalPk).catch(() => null);
       if (pnl === null) continue;
       await this.store.updateCall(c.id, { status: "resolved", realizedPnlUsd: pnl });
       await this.tg.send(`${c.symbol} settled: ${money(pnl)}${c.inputUsd ? ` (${((pnl / c.inputUsd) * 100).toFixed(1)}%)` : ""}`);
     }
+  }
+
+  /**
+   * USDC-bond funds: the result comes from the bet on chain, the bot's own P&L from the fund's payout rule (profit share
+   * on a win; the part of the bond kept by the fund and Ride on a loss). ride-api's figure is only the fallback for a
+   * bet account that is already gone.
+   */
+  private async settleFromChain(c: CallRow): Promise<void> {
+    const r = await this.bonds.result(c.proposalPk!).catch(() => null);
+    if (!r || r.state === "pending") return;
+    let trade: number;
+    let mine: number;
+    if (r.state === "settled") {
+      trade = Number(r.pnlUsdc) / 1e6;
+      mine = callerPnlUsd(r.pnlUsdc, r.bondAtoms, CALLER_SHARE!);
+    } else if (r.state === "cancelled") {
+      trade = 0;
+      mine = 0;
+    } else {
+      const p = await this.ride.realized(c.proposalPk!).catch(() => null);
+      if (p === null) return;
+      trade = p;
+      mine = callerPnlUsd(BigInt(Math.round(p * 1e6)), FUND.bondAtoms, CALLER_SHARE!);
+    }
+    await this.store.updateCall(c.id, { status: "resolved", realizedPnlUsd: trade, callerPnlUsd: mine });
+    const l = await this.store.ledger();
+    await this.tg.send(
+      `${c.symbol} settled: trade ${money(trade)}${c.inputUsd ? ` (${((trade / c.inputUsd) * 100).toFixed(1)}%)` : ""}, bot ${money(mine)}` +
+        `${r.state === "cancelled" ? " (cancelled, bond refunded)" : ""}\nBot P&L: ${money(l.realizedUsd)} after network costs, ${l.wins}/${l.settled} wins` +
+        `${HARD_STOP_USD !== null ? `, hard stop at ${money(-HARD_STOP_USD)}` : ""}`,
+    );
   }
 
   /** Claims the bot's share of each settled call's bond (Ride v2 doesn't return it by itself). */
@@ -523,6 +615,16 @@ export class Bot {
     const rows: CallRow[] = await this.store.resolvedSince(Date.now() - 24 * 3600_000);
     const total = rows.reduce((s, r) => s + (r.realizedPnlUsd ?? 0), 0);
     const wins = rows.filter((r) => (r.realizedPnlUsd ?? 0) > 0).length;
-    await this.tg.send(`Last 24h: ${rows.length} calls settled, ${wins} in profit, total ${money(total)}`);
+    let line = `Last 24h: ${rows.length} calls settled, ${wins} in profit, total ${money(total)}`;
+    if (USDC_BOND) {
+      const mine = rows.reduce((s, r) => s + (r.callerPnlUsd ?? 0) - (r.solCostUsd ?? 0), 0);
+      const l = await this.store.ledger();
+      const usdc = await this.chain.tokenBalance(this.wallet, USDC_MINT).catch(() => null);
+      line =
+        `Last 24h: ${rows.length} calls settled, ${wins} in profit, bot ${money(mine)}.\n` +
+        `Since the start: bot ${money(l.realizedUsd)} after network costs, ${l.wins}/${l.settled} wins, ${l.unsettled} open` +
+        `${usdc === null ? "" : `; wallet ${money(usdc)} USDC`}${HARD_STOP_USD !== null ? `; hard stop at ${money(-HARD_STOP_USD)}` : ""}`;
+    }
+    await this.tg.send(line);
   }
 }

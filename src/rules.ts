@@ -24,7 +24,38 @@ const bleeding = (t: ListToken) => (t.change6h ?? 0) <= -10 && (t.change24h ?? 0
 
 /** Shortlist score for the fund's style. */
 export function score(t: ListToken): number {
-  return STYLE === "swing" ? swingScore(t) : steadyScore(t);
+  return STYLE === "swing" ? swingScore(t) : STYLE === "target" ? targetScore(t) : steadyScore(t);
+}
+
+/**
+ * Score for a 2-day call closed at +20% (alphasznv2): how much the coin is moving, either way. In the replay of
+ * 3,298 Ride calls, the payouts came from very volatile coins, and among those from coins that had fallen 20%+
+ * on the day or run 50%+, not from steady climbers (0-50% on the day did worst). Turnover shows real interest;
+ * a fresh 5-minute spike counts against.
+ */
+export function targetScore(t: ListToken): number {
+  const c5 = t.change5m ?? 0;
+  const turnover = t.liquidity > 0 ? Math.min(t.volume24h / t.liquidity, 50) : 0;
+  const moving = 0.5 * Math.abs(t.change1h ?? 0) + Math.abs(t.change6h ?? 0) + 0.6 * Math.abs(t.change24h ?? 0);
+  return moving + 2 * Math.log1p(turnover) - Math.max(0, c5 - 2);
+}
+
+/** Daily volatility: standard deviation of hourly log returns (closes) over the candles given, times sqrt(24).
+ *  The same measure as the replay's tok_vol_daily_24h; 0 with fewer than 3 candles. */
+export function dailyVol(cs: Candle[]): number {
+  const lr: number[] = [];
+  for (let i = 1; i < cs.length; i++) if (cs[i - 1].c > 0 && cs[i].c > 0) lr.push(Math.log(cs[i].c / cs[i - 1].c));
+  if (lr.length < 2) return 0;
+  const m = lr.reduce((a, b) => a + b, 0) / lr.length;
+  const v = lr.reduce((a, b) => a + (b - m) ** 2, 0) / (lr.length - 1);
+  return Math.sqrt(v) * Math.sqrt(24);
+}
+
+/** How far the last close is under the highest high of the candles given (-0.4 = 40% under); null if empty. */
+export function offHigh(cs: Candle[]): number | null {
+  if (!cs.length) return null;
+  const high = Math.max(...cs.map((k) => k.h));
+  return high > 0 ? cs[cs.length - 1].c / high - 1 : null;
 }
 
 /**
