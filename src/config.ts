@@ -53,6 +53,9 @@ type Profile = {
   callerShare?: number;
   /** Skip a coin whose daily volatility (std of hourly log returns over 24h, times sqrt 24) is under this. */
   minDailyVol?: number | null;
+  /** Windows fixed by the profile, in minutes. When set, WINDOWS_MINUTES is ignored (so a shared or missing env var
+   *  can't change the call length). */
+  windowsMin?: WindowMin[];
 };
 
 const PROFILES: Record<string, Profile> = {
@@ -152,6 +155,10 @@ const PROFILES: Record<string, Profile> = {
       bondAtoms: 10_000_000n, // $10, fixed
     },
     style: "target",
+    // Owner 2026-12-11: 3-day calls, the fund's longest (alphasznv2 calls of 259,200 s on record). Fixed here: the first
+    // deploy read the shared WINDOWS_MINUTES (ALPHASZN_WINDOWS_MINUTES was never set on Render) and opened 6-hour calls.
+    // Replay, 449 high-vol calls that lasted 3+ days, closed at +20%: $10.9 a call at 72h, $10.3 at 48h, $8.3 at 24h.
+    windowsMin: [4320],
     // The fund's spending limit is an absolute $300 a trade; the bond is fixed, so the caller risks $10 whatever the
     // size and every call should take the most the fund allows. Treasury ~$732 on 2026-12-11.
     sizeShare: 0.97,
@@ -212,7 +219,7 @@ export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 /** Windows the code supports, in minutes. Which ones the bot may pick is set by WINDOWS_MINUTES
  *  (the fund must accept them: fomcvault allowed up to 6h, ridor allows up to 3 days). */
-export const SUPPORTED_WINDOWS_MIN = [60, 240, 360, 1440, 2880] as const;
+export const SUPPORTED_WINDOWS_MIN = [60, 240, 360, 1440, 2880, 4320] as const;
 export type WindowMin = (typeof SUPPORTED_WINDOWS_MIN)[number];
 
 export const SIZE_SHARE = P.sizeShare;
@@ -306,7 +313,7 @@ export function loadEnv() {
   return {
     dryRun,
     killSwitch: process.env.KILL_SWITCH === "true",
-    windowsMin: parseWindows(process.env.WINDOWS_MINUTES ?? "60"),
+    windowsMin: P.windowsMin ?? parseWindows(process.env.WINDOWS_MINUTES ?? "60"),
     rpcUrl: need("RPC_URL"),
     rideApi: (opt("RIDE_API_URL") ?? "https://ride-api.fly.dev").replace(/\/+$/, ""),
     birdeyeKey: need("BIRDEYE_API_KEY"),

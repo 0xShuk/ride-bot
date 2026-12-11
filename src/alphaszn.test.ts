@@ -79,3 +79,17 @@ describe("ledgerOf", () => {
     expect(l).toMatchObject({ settled: 2, wins: 1, unsettled: 1 });
   });
 });
+
+describe("alphaszn windows", () => {
+  it("are 3 days whatever WINDOWS_MINUTES says", async () => {
+    vi.resetModules();
+    vi.stubEnv("FUND_KEY", "alphaszn");
+    vi.stubEnv("WINDOWS_MINUTES", "360");
+    for (const k of ["RPC_URL", "BIRDEYE_API_KEY", "ANTHROPIC_API_KEY"]) vi.stubEnv(k, "x");
+    vi.stubEnv("DRY_RUN", "true");
+    const { loadEnv } = await import("./config");
+    expect(loadEnv().windowsMin).toEqual([4320]);
+    vi.unstubAllEnvs();
+    vi.resetModules();
+  });
+});

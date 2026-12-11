@@ -63,7 +63,10 @@ $300 trades and 2% costs** (scripts in the session scratchpad; data in `credit-r
   +10%. Still +$11 at 3% costs.
 - **Stop:** -30% after two checks (owner). For the bot's P&L this changes nothing (the bond is gone from -3.3%); it
   limits the fund's loss.
-- **Window:** 2 days. Same high-vol calls cut short: +$11.6 a call at 48h, +$8.9 at 24h, +$4 at 12h.
+- **Window:** 3 days, fixed in the profile (`windowsMin`, ignores `WINDOWS_MINUTES`). The first deploy (2026-12-11) read
+  the shared `WINDOWS_MINUTES` because `ALPHASZN_WINDOWS_MINUTES` was never set on Render, and opened 6-hour calls.
+  Replay of 449 high-vol calls that lasted 3+ days: +$10.9 a call at 72h, +$10.3 at 48h, +$8.3 at 24h (shorter:
+  +$4 at 12h).
 - **Size:** the most the fund allows, at least $200 (EV a call: $10.5 at $250, $7 at $200, $3.5 at $150).
 - **Pace (judgment, not replay):** at most 2 of the bot's calls open and 4 a day.
 - **What the replay can't show:** these were other callers' picks, not the bot's (the bot's own 217 past calls did
