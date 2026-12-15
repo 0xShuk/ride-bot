@@ -56,6 +56,10 @@ type Profile = {
   /** Windows fixed by the profile, in minutes. When set, WINDOWS_MINUTES is ignored (so a shared or missing env var
    *  can't change the call length). */
   windowsMin?: WindowMin[];
+  /** Free a stuck slot: once a call has run this long (seconds), close it at or under -rotateBelow (same confirming
+   *  checks as the stop-loss), so the next round can open a fresh call. null = off. */
+  rotateAfterSecs?: number | null;
+  rotateBelow?: number;
 };
 
 const PROFILES: Record<string, Profile> = {
@@ -166,8 +170,9 @@ const PROFILES: Record<string, Profile> = {
     slots: null,
     // Replay (high-vol coins, +20% take-profit): $10.5 a call at $250, $7 at $200, $3.5 at $150, $0.2 at $100.
     minCallUsdc: 200,
-    // Judgment, not replay: 4 a day keeps the $200 stop at least five days of calls away.
-    maxCallsPerDay: 4,
+    // Rotation (below) makes ~2.1 calls a slot-day in the replay, ~4.2 a day on 2 slots; 6 leaves room for that.
+    // The hard stop still bounds the loss at $200.
+    maxCallsPerDay: 6,
     maxOpen: 2,
     // Owner 2026-12-11: stop at a $200 loss; never lose the whole balance.
     hardStopUsd: 200,
@@ -180,6 +185,14 @@ const PROFILES: Record<string, Profile> = {
     // Owner 2026-12-11: any call down 40% closes (was 30% the same day). The caller's loss stops at the $10 bond from
     // about -3.3% on a $300 trade, so this stop limits the fund's loss, not the bot's P&L.
     stopLoss: 0.4,
+    // Owner 2026-12-15: don't sit 3 days in a dead call. Replay (same 1,637 calls, 2 slots each refilled with an average
+    // call): closing from 12h on at -10% made $25.6 a slot-day against $18.3 holding (both halves of the data ~$25.7);
+    // 6h -10% $23.4, 12h -5% $24.2, 12h -15% $23.5, 24h -10% $23.1. A call 12h+ in at -10% reaches +20% only ~1 in 8
+    // times, and its $10 bond is already lost, so the slot is worth more on a fresh call.
+    // (Selling a call that ran to +8-15% and fell back at its next bounce to +3-8% lost $2-6 a call: most of those
+    // went on to +20%. Not used.)
+    rotateAfterSecs: 12 * 3600,
+    rotateBelow: 0.1,
     lossReview: null,
     profitLockFrom: null,
     profitLock: 0,
@@ -209,6 +222,8 @@ export const CALLER_SHARE = P.callerShare ?? null;
 export const MAX_TRADE_USDC = P.maxTradeUsdc ?? Infinity;
 export const TAKE_PROFIT_CLOSE = P.takeProfitClose ?? false;
 export const MIN_DAILY_VOL = P.minDailyVol ?? null;
+export const ROTATE_AFTER_SECS = P.rotateAfterSecs ?? null;
+export const ROTATE_BELOW = P.rotateBelow ?? 0;
 
 export const PROGRAMS = {
   sowellGov: "soGovSpYWEyohCPzQu3cwKrvBDBqL4kCbj3kBXvD8LW",

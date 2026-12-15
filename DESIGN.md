@@ -63,12 +63,19 @@ $300 trades and 2% costs** (scripts in the session scratchpad; data in `credit-r
   +10%. Still +$11 at 3% costs.
 - **Stop:** -40% after two checks (owner 2026-12-11; was -30% the same day). For the bot's P&L this changes nothing (the bond is gone from -3.3%); it
   limits the fund's loss.
+- **Rotation (owner 2026-12-15):** from 12h after the swap, a call at or under -10% closes (two checks), so the next
+  round can fill the slot. Replay, 2 slots each refilled with an average call: $25.6 a slot-day against $18.3 holding
+  every call to the end (each half of the data ~$25.7; 6h/-10% $23.4, 12h/-5% $24.2, 12h/-15% $23.5, 24h/-10% $23.1).
+  It loses $4-9 a call on the calls it closes (1 in 8 at 12h/-10% would still have reached +20%), and wins it back in
+  time. It assumes a fresh call is as good as an average one; it doesn't compare the open coin with a candidate.
+  Rejected: selling a call that ran to +8-15% and fell back at its next bounce to +3-8% (-$2-6 a call: most went on to
+  +20%); lowering the target over time (+20% to 10%/5% after 24-48h: within ±$0.3 a call of the fixed target).
 - **Window:** 3 days, fixed in the profile (`windowsMin`, ignores `WINDOWS_MINUTES`). The first deploy (2026-12-11) read
   the shared `WINDOWS_MINUTES` because `ALPHASZN_WINDOWS_MINUTES` was never set on Render, and opened 6-hour calls.
   Replay of 449 high-vol calls that lasted 3+ days: +$10.9 a call at 72h, +$10.3 at 48h, +$8.3 at 24h (shorter:
   +$4 at 12h).
 - **Size:** the most the fund allows, at least $200 (EV a call: $10.5 at $250, $7 at $200, $3.5 at $150).
-- **Pace (judgment, not replay):** at most 2 of the bot's calls open and 4 a day.
+- **Pace:** at most 2 of the bot's calls open and 6 a day (rotation makes ~4.2 a day in the replay; was 4 before it).
 - **What the replay can't show:** these were other callers' picks, not the bot's (the bot's own 217 past calls did
   worse: +$1.4 a call on high-vol coins, mostly 1-6h windows); 15-minute paths miss wicks; it covers one memecoin
   regime. Expect a 40-50% win rate with long losing streaks: twenty $10 losses in a row hit the stop.

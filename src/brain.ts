@@ -12,6 +12,8 @@ import {
   PROFIT_LOCK,
   PROFIT_LOCK_FROM,
   STOP_LOSS,
+  ROTATE_AFTER_SECS,
+  ROTATE_BELOW,
   PULLBACK_REVIEW,
   MODEL,
   STYLE,
@@ -59,7 +61,7 @@ function system(windows: WindowMin[]): string {
 function targetSystem(windows: WindowMin[]): string {
   return `You pick calls for an autonomous caller on a community trading vault on Solana.
 Each call has the vault buy one token with about $300 of USDC and sell it back after ${windows.map(hours).join(" or ")}. The caller puts up a $10 bond: on a profit it keeps the bond and earns 81% of the trade's profit; on a loss the bond covers the vault's loss, so the most a call can cost the caller is $10.
-A call closes automatically the moment it is up ${TAKE_PROFIT * 100}% (about +$48 for the caller), or if it falls ${(STOP_LOSS ?? 0) * 100}%. Otherwise it is sold when the window ends.
+A call closes automatically the moment it is up ${TAKE_PROFIT * 100}% (about +$48 for the caller), or if it falls ${(STOP_LOSS ?? 0) * 100}%${ROTATE_AFTER_SECS !== null ? `, or if it is still down ${ROTATE_BELOW * 100}% or more after ${ROTATE_AFTER_SECS / 3600} hours (a call that has not moved by then rarely reaches the target, so it makes room for a fresh one). Pick coins likely to move within the first half-day` : ""}. Otherwise it is sold when the window ends.
 Calls are Up only. So the only question is: which candidate's price is most likely to rise ${TAKE_PROFIT * 100}% above where you buy at some point in the window? A dip on the way does not matter; a coin that never gets there costs $10.
 What a replay of 3,298 past calls on this platform showed (use it, don't recite it):
 - Volatility pays. Coins moving under 6% a day lost money whatever the exit; the most volatile quarter paid best. Every candidate here already moves 14.5%+ a day; among them, more movement is better, not worse.

@@ -9,6 +9,8 @@ import {
   PROFIT_LOCK,
   PROFIT_LOCK_FROM,
   PULLBACK_REVIEW,
+  ROTATE_AFTER_SECS,
+  ROTATE_BELOW,
   STOP_LOSS,
   TAKE_PROFIT,
   TAKE_PROFIT_CLOSE,
@@ -27,7 +29,12 @@ export function exitLine(peak: number, swing: number): number {
 }
 
 /** The gain at or under which the call closes without asking, and what to call it; null = no line. */
-export function closeLine(peak: number, swing: number, held: boolean): { line: number; why: string } | null {
+/** Whether a call this old (seconds since its swap) closes at -ROTATE_BELOW to free its slot. */
+export function rotating(age: number | undefined): boolean {
+  return ROTATE_AFTER_SECS !== null && age !== undefined && age >= ROTATE_AFTER_SECS;
+}
+
+export function closeLine(peak: number, swing: number, held: boolean, age?: number): { line: number; why: string } | null {
   if (held) {
     const line = exitLine(peak, swing);
     return {
@@ -37,6 +44,9 @@ export function closeLine(peak: number, swing: number, held: boolean): { line: n
   }
   if (PROFIT_LOCK_FROM !== null && peak >= PROFIT_LOCK_FROM) {
     return { line: PROFIT_LOCK, why: `gave back to ${pc(PROFIT_LOCK)} after a ${pc(peak)} peak` };
+  }
+  if (rotating(age) && (STOP_LOSS === null || ROTATE_BELOW < STOP_LOSS)) {
+    return { line: -ROTATE_BELOW, why: `still at -${pc(ROTATE_BELOW)} or worse after ${Math.round(ROTATE_AFTER_SECS! / 3600)}h: freeing the slot for a fresh call` };
   }
   if (STOP_LOSS !== null) return { line: -STOP_LOSS, why: `hit the -${pc(STOP_LOSS)} stop-loss` };
   return null;
@@ -60,6 +70,8 @@ export type ExitState = {
   /** When, and at what gain, Claude last chose to hold a losing call; null if never. */
   lossHeldAt?: number | null;
   lossHeldPnl?: number | null;
+  /** Seconds since the call's swap ran (for the rotation close). */
+  age?: number;
 };
 
 /**
@@ -75,7 +87,7 @@ export function exitStep(s: ExitState): ExitStep & { below: number } {
   // Close outright at the take-profit (no review, no confirming check: the gain is a real sell quote).
   if (TAKE_PROFIT_CLOSE && pnl >= TAKE_PROFIT) return { step: "close", why: `reached the ${pc(TAKE_PROFIT)} take-profit`, below: 0 };
   const held = lastReviewAt !== null;
-  const close = closeLine(peak, swing, held);
+  const close = closeLine(peak, swing, held, s.age);
   if (close && pnl <= close.line) {
     if (below + 1 >= CONFIRM_CHECKS) return { step: "close", why: close.why, below: below + 1 };
     return { step: "none", below: below + 1 };
@@ -96,11 +108,11 @@ export function exitStep(s: ExitState): ExitStep & { below: number } {
 }
 
 /** Whether the market price is near enough a line to be worth a sell quote this tick (the quote decides). */
-export function worthQuoting(marketPnl: number, storedPeak: number | null, held: boolean): boolean {
+export function worthQuoting(marketPnl: number, storedPeak: number | null, held: boolean, age?: number): boolean {
   const slack = 0.02;
   if (held) return true;
   if (marketPnl >= TAKE_PROFIT - slack) return true;
   if (PROFIT_LOCK_FROM !== null && (marketPnl >= PROFIT_LOCK_FROM - slack || (storedPeak ?? -1) >= PROFIT_LOCK_FROM)) return true;
-  const lowest = Math.min(LOSS_REVIEW ?? Infinity, STOP_LOSS ?? Infinity);
+  const lowest = Math.min(LOSS_REVIEW ?? Infinity, STOP_LOSS ?? Infinity, rotating(age) ? ROTATE_BELOW : Infinity);
   return Number.isFinite(lowest) && marketPnl <= -lowest + slack;
 }

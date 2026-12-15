@@ -34,6 +34,12 @@ describe("alphaszn profile", async () => {
     expect(exitStep({ pnl: -0.39, peak: 0.1, now: 0, swing: 0, below: 3, lastReviewAt: null })).toEqual({ step: "none", below: 0 });
     expect(exitStep({ pnl: -0.4, peak: 0.1, now: 0, swing: 0, below: 0, lastReviewAt: null })).toEqual({ step: "none", below: 1 });
     expect(exitStep({ pnl: -0.41, peak: 0.1, now: 0, swing: 0, below: 1, lastReviewAt: null })).toMatchObject({ step: "close" });
+    // rotation: from 12h on, -10% closes (after the same two checks); before 12h it doesn't
+    const base = { peak: 0.05, now: 0, swing: 0, lastReviewAt: null };
+    expect(exitStep({ ...base, pnl: -0.15, below: 1, age: 11.9 * 3600 })).toEqual({ step: "none", below: 0 });
+    expect(exitStep({ ...base, pnl: -0.09, below: 1, age: 13 * 3600 })).toEqual({ step: "none", below: 0 });
+    expect(exitStep({ ...base, pnl: -0.1, below: 0, age: 13 * 3600 })).toEqual({ step: "none", below: 1 });
+    expect(exitStep({ ...base, pnl: -0.15, below: 1, age: 13 * 3600 })).toMatchObject({ step: "close", why: expect.stringContaining("freeing the slot") });
   });
 
   it("gets a sell quote near either line only", () => {
@@ -41,6 +47,8 @@ describe("alphaszn profile", async () => {
     expect(worthQuoting(0.185, null, false)).toBe(true);
     expect(worthQuoting(-0.285, null, false)).toBe(false);
     expect(worthQuoting(-0.385, null, false)).toBe(true);
+    expect(worthQuoting(-0.085, null, false, 11 * 3600)).toBe(false);
+    expect(worthQuoting(-0.085, null, false, 12 * 3600)).toBe(true);
   });
 });
 

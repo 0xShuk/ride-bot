@@ -402,7 +402,7 @@ export class Bot {
         const price = prices.get(c.mint);
         if (!price || !c.inputUsd || !c.outputAtoms || !this.kp || !c.proposalPk) continue;
         const marketPnl = (Number(c.outputAtoms) / 10 ** c.outputDecimals) * price / c.inputUsd - 1;
-        if (!worthQuoting(marketPnl, c.peakPnlPct, c.lastReviewAt !== null)) {
+        if (!worthQuoting(marketPnl, c.peakPnlPct, c.lastReviewAt !== null, now - c.executedAt!)) {
           this.belowLine.set(c.id, 0);
           continue;
         }
@@ -429,6 +429,7 @@ export class Bot {
           heldHigh,
           lossHeldAt: lossHeld?.at ?? null,
           lossHeldPnl: lossHeld?.pnl ?? null,
+          age: now - c.executedAt!,
         });
         this.belowLine.set(c.id, next.below);
         if (next.step === "none") continue;
