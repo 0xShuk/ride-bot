@@ -401,6 +401,17 @@ export class Bot {
       for (const c of live) {
         const price = prices.get(c.mint);
         if (!price || !c.inputUsd || !c.outputAtoms || !this.kp || !c.proposalPk) continue;
+        // Closed from the website: the bet is settled on chain before the window ends. Stop watching it, so the slot frees
+        // now and not when the window would have ended; the results loop below books its P&L from the bet.
+        if (USDC_BOND) {
+          const r = await this.bonds.result(c.proposalPk).catch(() => null);
+          if (r && r.state !== "pending") {
+            await this.store.updateCall(c.id, { status: "close_requested" });
+            c.status = "close_requested";
+            await this.tg.send(`${c.symbol} was closed outside the bot. No longer watching it; its P&L is booked from the chain.`);
+            continue;
+          }
+        }
         const marketPnl = (Number(c.outputAtoms) / 10 ** c.outputDecimals) * price / c.inputUsd - 1;
         if (!worthQuoting(marketPnl, c.peakPnlPct, c.lastReviewAt !== null, now - c.executedAt!)) {
           this.belowLine.set(c.id, 0);
