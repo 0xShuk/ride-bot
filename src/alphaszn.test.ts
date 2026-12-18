@@ -20,7 +20,9 @@ describe("alphaszn profile", async () => {
     expect(c.FUND.bondAtoms).toBe(10_000_000n);
     expect(c.HARD_STOP_USD).toBe(200);
     expect(c.MAX_TRADE_USDC).toBe(300);
-    expect(c.STOP_LOSS).toBe(0.4);
+    expect(c.STOP_LOSS).toBe(null);
+    expect(c.ROTATE_AFTER_SECS).toBe(null);
+    expect(c.NO_NEW_CALLS).toBe(true);
     expect(c.TAKE_PROFIT).toBe(0.2);
     expect(c.CALLER_SHARE).toBeCloseTo(0.81);
   });
@@ -30,25 +32,16 @@ describe("alphaszn profile", async () => {
     expect(exitStep({ pnl: 0.2, peak: 0.2, now: 0, swing: 0, below: 0, lastReviewAt: null })).toMatchObject({ step: "close" });
   });
 
-  it("closes at -40% after two checks in a row, and rides out anything above", () => {
-    expect(exitStep({ pnl: -0.39, peak: 0.1, now: 0, swing: 0, below: 3, lastReviewAt: null })).toEqual({ step: "none", below: 0 });
-    expect(exitStep({ pnl: -0.4, peak: 0.1, now: 0, swing: 0, below: 0, lastReviewAt: null })).toEqual({ step: "none", below: 1 });
-    expect(exitStep({ pnl: -0.41, peak: 0.1, now: 0, swing: 0, below: 1, lastReviewAt: null })).toMatchObject({ step: "close" });
-    // rotation: from 12h on, -10% closes (after the same two checks); before 12h it doesn't
+  it("winding down (owner 2026-12-18): never closes at a loss, at any age", () => {
     const base = { peak: 0.05, now: 0, swing: 0, lastReviewAt: null };
-    expect(exitStep({ ...base, pnl: -0.15, below: 1, age: 11.9 * 3600 })).toEqual({ step: "none", below: 0 });
-    expect(exitStep({ ...base, pnl: -0.09, below: 1, age: 13 * 3600 })).toEqual({ step: "none", below: 0 });
-    expect(exitStep({ ...base, pnl: -0.1, below: 0, age: 13 * 3600 })).toEqual({ step: "none", below: 1 });
-    expect(exitStep({ ...base, pnl: -0.15, below: 1, age: 13 * 3600 })).toMatchObject({ step: "close", why: expect.stringContaining("freeing the slot") });
+    for (const age of [3600, 13 * 3600, 60 * 3600])
+      for (const pnl of [-0.1, -0.4, -0.9]) expect(exitStep({ ...base, pnl, below: 5, age })).toEqual({ step: "none", below: 0 });
   });
 
-  it("gets a sell quote near either line only", () => {
+  it("gets a sell quote near the take-profit only", () => {
     expect(worthQuoting(0.0, null, false)).toBe(false);
     expect(worthQuoting(0.185, null, false)).toBe(true);
-    expect(worthQuoting(-0.285, null, false)).toBe(false);
-    expect(worthQuoting(-0.385, null, false)).toBe(true);
-    expect(worthQuoting(-0.085, null, false, 11 * 3600)).toBe(false);
-    expect(worthQuoting(-0.085, null, false, 12 * 3600)).toBe(true);
+    expect(worthQuoting(-0.385, null, false, 13 * 3600)).toBe(false);
   });
 });
 

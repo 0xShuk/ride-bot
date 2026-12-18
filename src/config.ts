@@ -60,6 +60,8 @@ type Profile = {
    *  checks as the stop-loss), so the next round can open a fresh call. null = off. */
   rotateAfterSecs?: number | null;
   rotateBelow?: number;
+  /** No new calls, whatever KILL_SWITCH says; open calls are still watched and settled. */
+  noNewCalls?: boolean;
 };
 
 const PROFILES: Record<string, Profile> = {
@@ -184,15 +186,18 @@ const PROFILES: Record<string, Profile> = {
     holdReviewEverySecs: 15 * 60,
     // Owner 2026-12-11: any call down 40% closes (was 30% the same day). The caller's loss stops at the $10 bond from
     // about -3.3% on a $300 trade, so this stop limits the fund's loss, not the bot's P&L.
-    stopLoss: 0.4,
+    // Owner 2026-12-18: off while winding down ("close at +20%, else let them run"); the calls end at their window.
+    stopLoss: null,
     // Owner 2026-12-15: don't sit 3 days in a dead call. Replay (same 1,637 calls, 2 slots each refilled with an average
     // call): closing from 12h on at -10% made $25.6 a slot-day against $18.3 holding (both halves of the data ~$25.7);
     // 6h -10% $23.4, 12h -5% $24.2, 12h -15% $23.5, 24h -10% $23.1. A call 12h+ in at -10% reaches +20% only ~1 in 8
     // times, and its $10 bond is already lost, so the slot is worth more on a fresh call.
     // (Selling a call that ran to +8-15% and fell back at its next bounce to +3-8% lost $2-6 a call: most of those
     // went on to +20%. Not used.)
-    rotateAfterSecs: 12 * 3600,
+    // Owner 2026-12-18: off. The bot is winding down: no new calls, and the open calls close only at +20%.
+    rotateAfterSecs: null,
     rotateBelow: 0.1,
+    noNewCalls: true,
     lossReview: null,
     profitLockFrom: null,
     profitLock: 0,
@@ -217,6 +222,7 @@ export const FUND = P.fund;
 export const STYLE = P.style;
 export const MAX_CALLS_PER_DAY = P.maxCallsPerDay;
 export const MAX_OPEN = P.maxOpen ?? null;
+export const NO_NEW_CALLS = P.noNewCalls ?? false;
 export const HARD_STOP_USD = P.hardStopUsd ?? null;
 export const CALLER_SHARE = P.callerShare ?? null;
 export const MAX_TRADE_USDC = P.maxTradeUsdc ?? Infinity;

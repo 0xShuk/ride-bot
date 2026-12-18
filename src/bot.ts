@@ -11,6 +11,7 @@ import {
   FUND,
   HARD_STOP_USD,
   MAX_OPEN,
+  NO_NEW_CALLS,
   MAX_TRADE_USDC,
   MIN_DAILY_VOL,
   MAX_CALLS_PER_DAY,
@@ -89,8 +90,8 @@ export class Bot {
     const last = Math.max(this.lastRoundAt, (await this.store.lastDecisionAt()) ?? 0);
     if (Date.now() - last < DECIDE_EVERY_MS - 30_000) return;
     this.lastRoundAt = Date.now();
-    if (this.env.killSwitch) {
-      console.log("[decide] kill switch on: no new calls");
+    if (this.env.killSwitch || NO_NEW_CALLS) {
+      console.log(`[decide] ${NO_NEW_CALLS ? "paused in the fund's profile" : "kill switch on"}: no new calls`);
       return;
     }
     if (!(await this.balancesOk())) return;
